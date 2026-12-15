@@ -142,6 +142,7 @@ settings.json
 **/datasets/news_classification/partitioned_datasets/**
 **/datasets/mnist_data/**
 **/datasets/MNIST/**
+**/datasets/tff_femnist/**
 **/datasets/mimic3d/mimic3d_hospital1.csv
 **/datasets/mimic3d/mimic3d_hospital2.csv
 **/datasets/agnews_data/**
@@ -172,6 +173,12 @@ settings.json
 **/*.pt
 **/*.ckpt
 /metrics/
+examples/ddgm_examples/runs/
+examples/ddgm_examples/artifacts/
+examples/secagg_non_private_example/metrics/
+examples/secagg_non_private_example/temp/
+examples/secure_aggregation_example/metrics/
+examples/secure_aggregation_example/temp/
 
 # dev
 temp*.py

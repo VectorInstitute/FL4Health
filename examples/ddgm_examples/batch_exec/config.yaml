@@ -1,28 +1,24 @@
-# YAML parser's must-have configs
-n_server_rounds: 15
+# Minimal valid three-client DDGM profile for direct SLURM-script testing.
+n_server_rounds: 2
+n_clients: 3
+clients_per_round: 3
+privacy_amplification_sampling_ratio: 1.0
+n_clients_per_node: 3
 
-# must have at least 3 clients
-n_clients: 3    # set this parameter in run.sh as well
+dataset: "mnist"
 batch_size: 20
-
-
-# # optional parameter
-# model_integer_range: 9999
-
-# Other configs
-# local_epochs: None
 local_steps: 1
+client_learning_rate: 0.032
+global_lr: 1.0
+momentum: 0.9
 checkpoint_path: "examples/ddgm_examples"
 
-# privacy parameters
 enable_dp: true
+target_epsilon: 10.0
+approximate_dp_delta: 0.3333333333333333
 clipping_bound: 0.03
-granularity: 0.0015
-noise_multiplier: 1.2
-bias: 0.06
-# private_vector_dimension: 1018174
-
-sign_vector_seed: 1
-
-# not used by client directly
-model_integer_range_exponent: 16   # modulus = 2^model_integer_range_exponent
+bias: 0.6065306597126334
+k_stddevs: 4
+model_integer_range_exponent: 16
+sign_vector_seed: 42
+debug_mode: true

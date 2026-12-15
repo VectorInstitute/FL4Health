@@ -5,20 +5,15 @@ set -euo pipefail
 SERVER_PORT=8081
 SERVER_CONFIG_PATH="examples/ddgm_examples/config.yaml"
 LOG_DIR="examples/ddgm_examples/log"
-VENV_PATH="fl4health_ddgm"
+mkdir -p "$LOG_DIR"
 
 num_clients=500
 CLIENT_BATCH_SIZE=20
-NUM_SLURM=25 # num of slurm jobs
-
-# num_clients = CLIENT_BATCH_SIZE * NUM_CLIENT_PER_BATCH
-
-if (( NUM_SLURM * CLIENT_BATCH_SIZE != num_clients )); then
+if (( num_clients % CLIENT_BATCH_SIZE != 0 )); then
   echo "ERROR: num_clients must be a multiple of CLIENT_BATCH_SIZE" >&2
   exit 1
 fi
 
-# CLIENT_DATA_BASE_PATH="examples/datasets/mnist_data"
 ################################
 #  Cleanup logic               #
 ################################
@@ -38,24 +33,19 @@ clean() {
     scancel "${jid}" || true
   done
 
-  echo "→ Removing server logs in ${LOG_DIR}"
-  rm -f "${LOG_DIR}"/server_log_*.{out,err} 2>/dev/null || true
-
-  echo "→ Removing client logs in ${LOG_DIR}"
-  rm -f "${LOG_DIR}"/client_log_*.{out,err} 2>/dev/null || true
-  rm -f "${LOG_DIR}"/client_*.out 2>/dev/null || true
-
   echo "→ Cleanup complete."
 }
 
-trap clean SIGINT SIGTERM EXIT
+trap clean EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 
 ################################
 #  Launch the server           #
 ################################
 # Start the FL Server and wait until the job starts
-SERVER_JOB_HASH=$(echo $( md5sum <<<$RANDOM ) | head -c 10 )
+SERVER_JOB_HASH=$(md5sum <<<"$RANDOM" | head -c 10)
 SERVER_JOB_NAME="fl_server_${SERVER_JOB_HASH}"
 
 SERVER_OUT_LOGS="server_log_${SERVER_JOB_HASH}.out"
@@ -81,7 +71,14 @@ echo
 
 # Wait until the server has started
 echo "→ Waiting for server to enter Running state…"
-while [[ "$(squeue --noheader -u "${USER}" -j "${SERVER_JOB_ID}" -o %t)" != "R" ]]; do
+while true; do
+  state=$(squeue --noheader -u "${USER}" -j "${SERVER_JOB_ID}" -o %t)
+  if [[ "$state" == "R" ]]; then
+    break
+  elif [[ -z "$state" ]]; then
+    echo "Server job ${SERVER_JOB_ID} left the queue before startup." >&2
+    exit 1
+  fi
   sleep 1
 done
 
@@ -90,8 +87,6 @@ HOST_NAME=$( scontrol show job "${SERVER_JOB_ID}" \
 SERVER_ADDRESS="${HOST_NAME}:${SERVER_PORT}"
 echo "→ Server is up at ${SERVER_ADDRESS}"
 echo
-
-# HOST_NAME=$(scontrol show job ${JOB_ID} | grep ' NodeList' | awk -F'=' '{ print $2 }' )
 
 # Wait until the server is up and waiting for clients on the requested resources
 sleep 10
@@ -102,7 +97,7 @@ sleep 10
 ################################
 # Spin up the clients on each disparate node with the server address
 echo "→ Launching ${num_clients} clients in batches of ${CLIENT_BATCH_SIZE}"
-for i in $(seq 1 "$CLIENT_BATCH_SIZE" "$num_clients"); do
+for i in $(seq 0 "$CLIENT_BATCH_SIZE" $((num_clients - 1))); do
 
   CLIENT_JOB_HASH=$(md5sum <<<"$RANDOM" | head -c 10)
   CLIENT_JOB_NAME="fl_client_${CLIENT_JOB_HASH}"
@@ -119,7 +114,8 @@ for i in $(seq 1 "$CLIENT_BATCH_SIZE" "$num_clients"); do
         "${LOG_DIR}" \
         "${i}" \
         "${CLIENT_BATCH_SIZE}" \
-        "${CLIENT_JOB_HASH}" )
+        "${CLIENT_JOB_HASH}" \
+        "${SERVER_CONFIG_PATH}" )
   echo "     -> Client Job ID: ${jid}"
   CLIENT_JOB_IDS+=( "${jid}" )
 
@@ -131,8 +127,6 @@ echo "   Server: ${SERVER_JOB_ID}"
 echo "   Clients: ${CLIENT_JOB_IDS[*]}"
 echo
 
-read -rp "Press y to terminate all → " yn
-if [[ "$yn" =~ ^[Yy]$ ]]; then
-  clean
+if ! read -rp "Press y to cancel these jobs, or Enter to leave them running → " yn || [[ ! "$yn" =~ ^[Yy]$ ]]; then
+  trap - EXIT
 fi
-

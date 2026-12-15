@@ -1,152 +1,199 @@
+"""Fast discrete-Gaussian rejection sampling and modular transform utilities."""
+
+import math
+import secrets
+
 import numpy as np
-from numba import jit, prange
-import time, math 
-from typing import List
 import torch
+from cryptography.hazmat.primitives.ciphers import Cipher, algorithms
+from numba import jit, prange
 
-"""References
-    [DGDP] The Discrete Gaussian for Differential Privacy
-    https://proceedings.neurips.cc/paper/2020/file/b53b3a3d6ab90ce0268229151c9bde11-Paper.pdf
-"""
+
+_RANDOM_BLOCK_BYTES = 1 << 20
+
 
 @jit(nopython=True)
-def bernoulli_exp(negative_gamma: float) -> int:
-    """Draws Bernoulli sample with probability exp(negative_gamma).
-    Used in discrete Gaussian sampler. See [DGDP].
-    """
-    g = -negative_gamma
-    assert g >= 0
-
-    if g <= 1:
-        K = 1
-        while np.random.uniform() < (g/K):
-            K += 1
-        return K % 2
-    else:
-        for _ in range(int(np.floor(g))):
-            if bernoulli_exp(-1) == 0:
-                return 0
-        return bernoulli_exp(np.floor(g)-g)
-    
-@jit(nopython=True)
-def discrete_gaussian_sampler(variance: float) -> int:
-    """Draw a sample from discrete Gaussian random variable with given variance.
-    See [DGDP].
-    """
-    assert variance > 0
-    t = 1 + int(np.floor(np.sqrt(variance)))
+def _bernoulli_exp(gamma: float, words: np.ndarray, offset: int) -> tuple[bool, int]:
+    """Sample Bernoulli(exp(-gamma)). A negative offset requests more random bytes."""
     while True:
-        U = np.random.randint(low=0, high=t)
-        if bernoulli_exp(-U/t) == 0:
-            continue
-        V = 0
-        while bernoulli_exp(-1):
-            V += 1
-        B = np.random.randint(low=0, high=2)
-        if B and not U and not V:
-            continue
-        Z = (1-2*B) * (U+t*V)
-        gamma = (np.absolute(Z)-variance/t)**2 / (2*variance)
-        if not bernoulli_exp(-gamma):
-            continue 
-        return Z
-    
-@jit(nopython=True, parallel=True)
-def generate_discrete_gaussian_vector(dim: int, variance: float) -> np.array:
-    """Assume dim is a power of 2."""
-    return np.array([discrete_gaussian_sampler(variance) for _ in prange(dim)])
+        probability = min(gamma, 1.0)
+        count = 1
+        while True:
+            if offset == words.size:
+                return False, -1
+            uniform = (words[offset] >> np.uint64(11)) * (1.0 / 2**53)
+            offset += 1
+            if uniform >= probability / count:
+                break
+            count += 1
+        if count % 2 == 0:
+            return False, offset
+        if gamma <= 1:
+            return True, offset
+        gamma -= 1
+
+
+def bernoulli_exp(negative_gamma: float) -> int:
+    """Draw a Bernoulli sample with probability exp(negative_gamma)."""
+    if not math.isfinite(negative_gamma) or negative_gamma > 0:
+        raise ValueError("negative_gamma must be finite and nonpositive")
+    block = b""
+    while True:
+        block += secrets.token_bytes(128)
+        accepted, offset = _bernoulli_exp(-negative_gamma, np.frombuffer(block, dtype="<u8"), 0)
+        if offset >= 0:
+            return int(accepted)
+
 
 @jit(nopython=True)
-def wiki_fwht(a) -> None:
-    """In-place Fast Walsh–Hadamard Transform of array a."""
-    h = 1
-    while h < len(a):
-        # perform FWHT
-        for i in prange(0, len(a), h * 2):
-            for j in prange(i, i + h):
-                x = a[j]
-                y = a[j + h]
-                a[j] = x + y
-                a[j + h] = x - y
-        # normalize and increment
-        a /= math.sqrt(2)
-        h *= 2
-    return a
-
-def fwht(x: torch.Tensor):
-    dim=x.size()[0]
-    assert math.log2(dim).is_integer()
-    log2 = int(math.ceil(math.log2(dim)))
-    h_2x2 = torch.tensor([[1.0, 1.0], [1.0, -1.0]]).to(dtype=torch.float64,device=x.device)
-    permutation = torch.tensor([0,2,1]).to(device=x.device)
-
-    def _hadamard_step(x, dim):
-        x_shape = x.size()
-        x = x.reshape(-1, 2)
-        #print(x)
-        x = torch.matmul(x, h_2x2)
-        x = x.view(-1, x_shape[0] // 2, 2)
-        x = torch.transpose(x,2,1)
-        x = x.reshape(x_shape)
-        #print(x)
-        return x 
-
-    #x = x.reshape(-1, 2, dim // 2)
-    index = torch.tensor(0)
-    def cond(i, x):
-        return i < log2
-
-    def body(i, x):
-        return i + 1, _hadamard_step(x, dim)
-
-    while cond(index,log2):
-        index,x = body(index,x)
-        
-    xt2 = x.view(-1, dim)
-    # return xt2[0] / torch.sqrt(torch.tensor(dim, device=xt2[0].device))
-    return xt2[0] / dim ** 0.5
-    # xt2 = xt2.tolist()[0]
-    
-@jit(nopython=True)
-def shift_transform(vect: np.array, r: int) -> np.array:
-    m = r % 2
-    half = r // 2
-
-    assert m  == 0
-
-    for i in prange(vect.size):
-        component = vect[i] % r
-        if 0 <= component <= half:
-            vect[i] = component
-        else:
-            vect[i] = component - r
-
-    return vect
-
-
-
-def shift_transform_torch(vect: torch.Tensor, r: int) -> torch.Tensor:
+def _fill_samples(samples: np.ndarray, variance: float, words: np.ndarray) -> tuple[int, int]:
     """
-    Apply a symmetric modular transform to a torch.Tensor.
+    Run discrete Laplace rejection sampling using only caller-supplied random words.
 
-    For each element:
-    - If it's in [0, r//2], keep it
-    - If it's in (r//2, r), subtract r
-
-    Args:
-        vect: Input tensor (1D or any shape).
-        r: Modulus (must be even).
-
-    Returns:
-        Transformed tensor (same shape as input).
+    Return the number of samples and words consumed at the last complete proposal.
+    An unfinished proposal is replayed with its original prefix on the next block.
     """
-    assert r % 2 == 0, "r must be even"
+    scale = 1 + int(math.sqrt(variance))
+    # Use 62 bits for an unbiased integer proposal and a separate bit for its sign.
+    limit = (1 << 62) - (1 << 62) % scale
+    index = offset = 0
+    while index < samples.size and offset < words.size:
+        start = offset
+        word = words[offset]
+        offset += 1
+        candidate = np.int64(word >> np.uint64(2))
+        if candidate >= limit:
+            continue
+        uniform_part = candidate % scale
+        accepted, offset = _bernoulli_exp(uniform_part / scale, words, offset)
+        if offset < 0:
+            return index, start
+        if not accepted:
+            continue
 
-    half = r // 2
-    vect_mod = vect % r
+        geometric_part = 0
+        while True:
+            accepted, offset = _bernoulli_exp(1.0, words, offset)
+            if offset < 0:
+                return index, start
+            if not accepted:
+                break
+            geometric_part += 1
+        if geometric_part > (9223372036854775807 - uniform_part) // scale:
+            raise OverflowError("discrete Gaussian proposal exceeds int64")
+        magnitude = uniform_part + scale * geometric_part
+        negative = word & np.uint64(1)
+        if negative and not magnitude:
+            continue
+        gamma = (magnitude - variance / scale) ** 2 / (2 * variance)
+        accepted, offset = _bernoulli_exp(gamma, words, offset)
+        if offset < 0:
+            return index, start
+        if accepted:
+            samples[index] = -magnitude if negative else magnitude
+            index += 1
+    return index, offset
 
-    return torch.where(vect_mod <= half, vect_mod, vect_mod - r)
+
+def generate_discrete_gaussian_vector(
+    dim: int,
+    variance: float,
+    *,
+    seed: int | None = None,
+) -> np.ndarray:
+    """
+    Generate discrete Gaussian noise using a fresh private ChaCha20 stream per vector.
+
+    Explicit seeds are for reproducible tests only. The runtime path uses a new OS-generated
+    256-bit key for each stream, independent of SecAgg keys and public transform seeds.
+    Bernoulli probability calculations use finite-precision floating point.
+    """
+    if type(dim) is not int or dim <= 0:
+        raise ValueError(f"dim must be a positive integer, got {dim!r}")
+    if not math.isfinite(variance) or variance <= 0 or math.sqrt(variance) >= 2**62:
+        raise ValueError(f"variance must be positive, finite and within the supported range, got {variance!r}")
+    if seed is None:
+        key = secrets.token_bytes(32)
+    elif type(seed) is int and 0 <= seed < 2**256:
+        key = seed.to_bytes(32, "little")
+    else:
+        raise ValueError("seed must be an integer in [0, 2**256)")
+    stream = Cipher(algorithms.ChaCha20(key, bytes(16)), mode=None).encryptor()
+    samples = np.empty(dim, dtype=np.int64)
+    offset = 0
+    remaining = b""
+    while offset < dim:
+        block_size = min(_RANDOM_BLOCK_BYTES, max(256, (dim - offset) * 64))
+        block = remaining + stream.update(bytes(block_size))
+        count, used = _fill_samples(samples[offset:], variance, np.frombuffer(block, dtype="<u8"))
+        offset += count
+        remaining = block[used * 8 :]
+    stream.finalize()
+    return samples
+
+
+def discrete_gaussian_sampler(variance: float) -> int:
+    """Draw one scalar using the same random source as vector sampling."""
+    return int(generate_discrete_gaussian_vector(1, variance)[0])
+
 
 @jit(nopython=True)
-def modular_clipping(vector: np.array, a: int, b: int) -> np.array:
-    return vector - (b-a) * np.floor((vector-a)/(b-a))
+def wiki_fwht(array: np.ndarray) -> np.ndarray:
+    """Apply an in-place normalized Walsh-Hadamard transform to a NumPy vector."""
+    block_size = 1
+    while block_size < len(array):
+        for block_start in prange(0, len(array), block_size * 2):
+            for index in prange(block_start, block_start + block_size):
+                left = array[index]
+                right = array[index + block_size]
+                array[index] = left + right
+                array[index + block_size] = left - right
+        array /= math.sqrt(2)
+        block_size *= 2
+    return array
+
+
+def fwht(vector: torch.Tensor) -> torch.Tensor:
+    """Apply the normalized, self-inverse Walsh-Hadamard transform to a Torch vector."""
+    if vector.dim() != 1 or vector.numel() == 0:
+        raise ValueError("vector must be a non-empty one-dimensional tensor")
+    dimension = vector.numel()
+    if dimension & (dimension - 1):
+        raise ValueError(f"Walsh-Hadamard dimension must be a power of two, got {dimension}")
+
+    transformed = vector.to(dtype=torch.float64).clone()
+    block_size = 1
+    while block_size < dimension:
+        blocks = transformed.reshape(-1, block_size * 2)
+        left = blocks[:, :block_size].clone()
+        right = blocks[:, block_size:].clone()
+        blocks[:, :block_size] = left + right
+        blocks[:, block_size:] = left - right
+        block_size *= 2
+    return transformed / math.sqrt(dimension)
+
+
+@jit(nopython=True)
+def shift_transform(vector: np.ndarray, modulus: int) -> np.ndarray:
+    """Decode canonical modular residues to the paper's signed interval in place."""
+    assert modulus > 0 and modulus % 2 == 0
+    half_modulus = modulus // 2
+    for index in prange(vector.size):
+        component = vector[index] % modulus
+        vector[index] = component if component <= half_modulus else component - modulus
+    return vector
+
+
+def shift_transform_torch(vector: torch.Tensor, modulus: int) -> torch.Tensor:
+    """Decode canonical modular residues to ``[-m/2+1, m/2]``."""
+    if not isinstance(modulus, int) or modulus <= 0 or modulus % 2 != 0:
+        raise ValueError(f"modulus must be a positive even integer, got {modulus!r}")
+    half_modulus = modulus // 2
+    residues = vector % modulus
+    return torch.where(residues <= half_modulus, residues, residues - modulus)
+
+
+@jit(nopython=True)
+def modular_clipping(vector: np.ndarray, lower: int, upper: int) -> np.ndarray:
+    """Map values to the half-open modular interval ``[lower, upper)``."""
+    return vector - (upper - lower) * np.floor((vector - lower) / (upper - lower))

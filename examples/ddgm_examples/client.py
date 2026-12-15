@@ -1,166 +1,191 @@
-from argparse import ArgumentParser
-from pathlib import Path
-import os
+"""Client entry point for the DDGM FEMNIST/MNIST experiment."""
 
-import torch
+from __future__ import annotations
+
+import argparse
+import os
+from collections.abc import Sized
+from logging import INFO
+from pathlib import Path
+
 import flwr as fl
-from flwr.common.typing import Config
+import torch
+from flwr.common.logger import log
+from flwr.common.typing import Config, NDArrays, Scalar
+from flwr_datasets import FederatedDataset
+from flwr_datasets.partitioner import NaturalIdPartitioner
 from torch.nn import CrossEntropyLoss, Module
 from torch.nn.modules.loss import _Loss
-from torch.optim import SGD, Optimizer, Adam
+from torch.optim import SGD, Optimizer
 from torch.utils.data import DataLoader
 
-from examples.models.cnn_model import Net, MnistNet, FEMnistNet
+from examples.ddgm_examples.tff_femnist import load_tff_femnist_client_data
+from examples.models.cnn_model import FEMnistNet, MnistNet
 from fl4health.clients.ddgm_client import DDGMClient
+from fl4health.metrics import Accuracy
+from fl4health.utils.config import load_config, narrow_dict_type
+from fl4health.utils.load_data import load_femnist_data, load_mnist_data
+from fl4health.utils.random import set_all_random_seeds
 
-from logging import INFO
-from flwr.common.logger import log
 
-from fl4health.utils.load_data import load_mnist_data, load_femnist_data
-from fl4health.utils.metrics import Accuracy
-from fl4health.utils.config import load_config
-from fl4health.utils.config import narrow_dict_type
-from fl4health.servers.secure_aggregation_utils import get_model_dimension
-from fl4health.privacy_mechanisms.slow_discrete_gaussian_mechanism import generate_random_sign_vector, get_exponent
-from fl4health.privacy.distributed_discrete_gaussian_accountant import get_heuristic_granularity
+class ExampleDDGMClient(DDGMClient):
+    def _select_logical_writer(self, config: Config) -> int | None:
+        """Assign this reusable Flower worker to the logical FEMNIST writer requested by the server."""
+        logical_client_id = config.get("logical_client_id")
+        if logical_client_id is None:
+            return None
+        population_size = config.get("logical_population_size")
+        if isinstance(logical_client_id, bool) or not isinstance(logical_client_id, int):
+            raise ValueError("logical_client_id must be an integer")
+        if isinstance(population_size, bool) or not isinstance(population_size, int) or population_size <= 0:
+            raise ValueError("logical_population_size must be a positive integer")
+        if not 0 <= logical_client_id < population_size:
+            raise ValueError("logical_client_id is outside the configured logical population")
 
-torch.set_default_dtype(torch.float64)
-torch.set_num_threads(1)
+        if self.client_number != logical_client_id:
+            self.client_number = logical_client_id
+            # BasicClient caches its model, optimizer, and data loaders. Re-running setup ensures that no optimizer
+            # or dataset state leaks from the previously assigned logical writer. The global model is installed by
+            # the normal fit/evaluate path immediately after setup.
+            self.initialized = False
+        return logical_client_id
 
-class SecAggClient(DDGMClient):
-    """
-    model, loss, optimizer
-    """
+    def _fit_ddgm_payload(self, parameters: NDArrays, config: Config) -> tuple[NDArrays, int, dict[str, Scalar]]:
+        # Only select the writer once the secure transcript has been verified.
+        logical_client_id = self._select_logical_writer(config)
+        if self.poisson_sampling:
+            if logical_client_id is None or self.dataset_name != "femnist":
+                raise ValueError("Poisson sampling requires an individual FEMNIST writer")
+            # Isolate model initialization and dropout from the number and order of
+            # other writers. Sampling, rounding and noise use separate OS randomness.
+            seed = (
+                int(self.privacy_settings.get("experiment_seed", 42))
+                + int(config["current_server_round"]) * int(config["logical_population_size"])
+                + logical_client_id
+            ) % (2**63)
+            with torch.random.fork_rng(devices=[self.device] if self.device.type == "cuda" else []):
+                torch.random.default_generator.manual_seed(seed)
+                if self.device.type == "cuda":
+                    torch.cuda.manual_seed(seed)
+                return super()._fit_ddgm_payload(parameters, config)
+        payload, num_examples, metrics = super()._fit_ddgm_payload(parameters, config)
+        if self.debug_mode and logical_client_id is not None:
+            metrics["logical_client_id"] = logical_client_id
+        return payload, num_examples, metrics
+
+    def evaluate(self, parameters: NDArrays, config: Config) -> tuple[float, int, dict[str, Scalar]]:
+        if self.debug_mode and config.get("debug_mode") is True:
+            self._select_logical_writer(config)
+        return super().evaluate(parameters, config)
 
     def get_model(self, config: Config) -> Module:
         if self.dataset_name == "mnist":
             return MnistNet().to(self.device)
-        elif self.dataset_name == "femnist":
-            return FEMnistNet().to(self.device)
-        else:
-            raise NotImplementedError
-        
+        if self.dataset_name == "femnist":
+            return FEMnistNet(
+                reference_initialization=bool(self.privacy_settings.get("reference_model_initialization", False)),
+                initialization_seed=int(self.privacy_settings.get("model_initialization_seed", 0)),
+            ).to(self.device)
+        raise ValueError(f"unsupported DDGM dataset {self.dataset_name!r}")
 
     def get_criterion(self, config: Config) -> _Loss:
         return CrossEntropyLoss()
 
     def get_optimizer(self, config: Config) -> Optimizer:
-        return Adam(self.model.parameters(), lr=0.001)
-        # return SGD(self.model.parameters(), lr=0.03)
-    
-    def set_sign_vector(self) -> None:
-        """
-        Set the sign vector for the client.
-        """
-        # Generate a random sign vector
-        len_parameters = get_model_dimension(self.model)
-        log(INFO, f"Model dimension: {len_parameters}")
-        padded_model_dim = 2**get_exponent(len_parameters)
-        log(INFO, f"Padded model dimension: {padded_model_dim}")
+        learning_rate = float(config.get("client_learning_rate", 0.032))
+        return SGD(self.model.parameters(), lr=learning_rate)
 
-        self.padded_model_dim = padded_model_dim
-        self.sign_vector = generate_random_sign_vector(dim=padded_model_dim, seed=self.privacy_settings["sign_vector_seed"]).to(self.device)
-        log(INFO, "finished generating sign vector")
-
-    def set_granularity(self) -> None:
-
-        self.granularity = self.privacy_settings['granularity'] if  self.privacy_settings['granularity']is not None else get_heuristic_granularity(self.noise_multiplier, self.clipping_bound, self.bits, self.n_clients_round, self.padded_model_dim,)
-
-        log(INFO, f"set granularity with heuritic method: {self.granularity}")
-
-
-    """
-    training & validation data
-    """
     def get_data_loaders(self, config: Config) -> tuple[DataLoader, DataLoader]:
-
+        batch_size = narrow_dict_type(config, "batch_size", int)
         if self.dataset_name == "mnist":
-            log(INFO, f'loading {self.dataset_name} data')
-            batch_size = narrow_dict_type(config, "batch_size", int)
             train_loader, val_loader, _ = load_mnist_data(self.data_path, batch_size)
-            self.dataset_size = len(train_loader.dataset)
-            log(INFO, f'size of data: {self.dataset_size}')
-
-            return train_loader, val_loader
         elif self.dataset_name == "femnist":
-            log(INFO, f'loading {self.dataset_name} data for client partition {self.client_number}')
-            batch_size = narrow_dict_type(config, "batch_size", int)
-
-            # Compute per-client thread budget
-            total_cpus = os.cpu_count() or 1
+            if self.client_number is None:
+                raise ValueError("FEMNIST requires a client partition number")
+            data_source = str(self.privacy_settings.get("femnist_data_source", "flower"))
+            # Schedulers and containers often expose the host CPU count even when this process is restricted to a
+            # smaller affinity set. Size worker pools from the CPUs this process can actually use.
+            total_cpus = len(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else (os.cpu_count() or 1)
             available_cpus = max(1, total_cpus - 1)
             num_workers = max(0, min(3, available_cpus // self.n_clients_per_node))
-
-            train_loader, val_loader, _ = load_femnist_data(batch_size, self.client_number, partition_by="writer_id", num_workers=0)
-
-            self.dataset_size = len(train_loader.dataset)
-            log(INFO, f'size of data: {self.dataset_size}')
-            
-            return train_loader, val_loader
+            if data_source == "tff":
+                current_round = int(config.get("current_server_round", 0))
+                experiment_seed = int(self.privacy_settings.get("experiment_seed", 42))
+                shuffle_seed = (experiment_seed + current_round * 3_400 + self.client_number) % (2**63)
+                train_loader, val_loader, _ = load_tff_femnist_client_data(
+                    self.data_path,
+                    self.client_number,
+                    batch_size,
+                    shuffle_seed=shuffle_seed,
+                    num_workers=num_workers,
+                )
+                return train_loader, val_loader
+            if data_source != "flower":
+                raise ValueError(f"unsupported FEMNIST data source {data_source!r}")
+            federated_dataset = getattr(self, "_femnist_dataset", None)
+            if federated_dataset is None:
+                federated_dataset = FederatedDataset(
+                    dataset="flwrlabs/femnist",
+                    partitioners={"train": NaturalIdPartitioner(partition_by="writer_id")},
+                )
+                self._femnist_dataset = federated_dataset
+            train_loader, val_loader, _ = load_femnist_data(
+                batch_size,
+                self.client_number,
+                partition_by="writer_id",
+                num_workers=num_workers,
+                federated_dataset=federated_dataset,
+            )
         else:
-            raise NotImplementedError
+            raise ValueError(f"unsupported DDGM dataset {self.dataset_name!r}")
+        if self.debug_mode and isinstance(train_loader.dataset, Sized):
+            log(INFO, f"Loaded {len(train_loader.dataset)} local training examples")
+        return train_loader, val_loader
+
+
+def main(config: dict, client_number: int, dataset_path: Path, server_address: str) -> None:
+    # Seed local training only. Private randomness is independent of these seeds.
+    experiment_seed = (int(config.get("experiment_seed", 42)) + client_number) % (2**32)
+    set_all_random_seeds(experiment_seed)
+    privacy_settings = {
+        "dataset": config["dataset"],
+        "n_clients_per_node": config.get("n_clients_per_node", 1),
+        "clipping_object": "diff_params",
+        "debug_mode": config.get("debug_mode", False),
+        "enable_dp": config["enable_dp"],
+        "poisson_sampling": config.get("poisson_sampling", False),
+        "n_clients": config["n_clients"],
+        "n_worker_clients": config.get("n_worker_clients", config["n_clients"]),
+        "clients_per_round": config.get("clients_per_round", config.get("n_worker_clients", config["n_clients"])),
+        "femnist_data_source": config.get("femnist_data_source", "flower"),
+        "reference_model_initialization": config.get("reference_model_initialization", False),
+        "model_initialization_seed": config.get("model_initialization_seed", 0),
+        "experiment_seed": config.get("experiment_seed", 42),
+    }
+    device = torch.device("cuda:0" if torch.cuda.is_available() else "cpu")
+    client = ExampleDDGMClient(
+        data_path=dataset_path,
+        metrics=[Accuracy("accuracy")] if config.get("debug_mode") is True else [],
+        device=device,
+        privacy_settings=privacy_settings,
+        client_number=client_number,
+    )
+    fl.client.start_client(server_address=server_address, client=client.to_client())
+    client.shutdown()
 
 
 if __name__ == "__main__":
-    # link to dataset
-    parser = ArgumentParser(description="Secure aggregation client.")
-    parser.add_argument(
-        "--dataset_path",
-        action="store",
-        type=str,
-        default="examples/datasets/mnist_data/",
-        help="Path to the local dataset, no need to encluse in quotes.",
+    parser = argparse.ArgumentParser(description="DDGM client")
+    parser.add_argument("--dataset_path", type=Path)
+    parser.add_argument("--config_path", default="examples/ddgm_examples/config.yaml")
+    parser.add_argument("--client_number", type=int, required=True)
+    parser.add_argument("--server_address", default="0.0.0.0:8081")
+    arguments = parser.parse_args()
+    loaded_config = load_config(arguments.config_path)
+    configured_data_path = Path(str(loaded_config.get("dataset_path", "examples/datasets/mnist_data/")))
+    main(
+        loaded_config,
+        arguments.client_number,
+        arguments.dataset_path or configured_data_path,
+        arguments.server_address,
     )
-    parser.add_argument(
-        "--config_path",
-        action="store",
-        type=str,
-        help="Path to configuration file. No enclosing quotes required.",
-        default="examples/ddgm_examples/config.yaml",
-    )
-    parser.add_argument(
-        "--client_number",
-        action="store",
-        type=int,
-        required=True,
-        help="Client number.",
-    )
-    parser.add_argument(
-        "--server_address",
-        action="store",
-        type=str,
-        default="0.0.0.0:8081",
-    )
-    args = parser.parse_args()
-    config = load_config(args.config_path)
-    data_path = Path(args.dataset_path)
-
-    # compute resource
-    device = torch.device("cuda:0" if torch.cuda.is_available() else "cpu")
-
-    # privacy settings 
-    privacy_settings = {
-        'enable_dp': config['enable_dp'],
-        'noise_multiplier': config['noise_multiplier'],
-        'clipping_bound': config['clipping_bound'],
-        'bias': config['bias'],
-        'sign_vector_seed': config['sign_vector_seed'],
-        'dataset': config['dataset'],
-        'bits': config['model_integer_range_exponent'],
-        'n_clients_round': round(config['n_clients'] * config['privacy_amplification_sampling_ratio']),
-        'clipping_object': config['clipping_object'],
-        'n_clients_per_node': config['n_clients_per_node']
-    }
-    privacy_settings['granularity'] = config.get('granularity', None)
-    
-    # instantiate Cifar client class with SecAgg as defined above
-    client = SecAggClient(
-        data_path=data_path, 
-        metrics=[Accuracy("accuracy")], 
-        device=device,
-        privacy_settings=privacy_settings,
-        client_number=args.client_number
-    )
-    
-    fl.client.start_client(server_address=args.server_address, client=client.to_client())
-    client.shutdown()

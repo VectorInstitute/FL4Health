@@ -7,18 +7,18 @@ from pathlib import Path
 import numpy as np
 import torch
 from flwr.common.logger import log
+from flwr_datasets import FederatedDataset
+from flwr_datasets.partitioner import NaturalIdPartitioner
+from opacus.data_loader import DPDataLoader
 from torch.utils.data import DataLoader
 from torchvision import transforms
 from torchvision.datasets import CIFAR10, MNIST
-from flwr_datasets import FederatedDataset
-from flwr_datasets.partitioner import NaturalIdPartitioner
 
 from fl4health.utils.dataset import TensorDataset
 from fl4health.utils.dataset_converter import DatasetConverter
 from fl4health.utils.msd_dataset_sources import get_msd_dataset_enum, msd_md5_hashes, msd_urls
 from fl4health.utils.sampler import LabelBasedSampler
 
-from opacus.data_loader import DPDataLoader
 
 with warnings.catch_warnings():
     # ignoring some annoying scipy deprecation warnings
@@ -251,18 +251,17 @@ def load_cifar10_data(
         "validation_set": len(validation_set),
     }
     return train_loader, validation_loader, num_examples
+
+
 def poisson_subsampler_cifar10(data_dir: Path, expected_batch_size: int) -> tuple[DataLoader, DataLoader]:
-    """This dataloader for CIFAR-10 uses Poisson subsampling to select batches of given EXPECTED batch size.
-
-    Args
-        expected_batch_size: determines the Poisson sampling probability = expected_batch_size / total_data_size.
-        For simplicity we will assume expected_batch_size is an integer. Note that this Poisson sampling probability will 
-        differ between train & validation sets due to their total_data_size.
-
-    Note 
-        Does not return num_examples unlike regular loaders, as Poisson sampling num_examples are determined on the fly.
     """
+    Load CIFAR-10 with independent Poisson sampling for each split.
 
+    Args:
+        data_dir: Directory containing the CIFAR-10 files.
+        expected_batch_size: Expected number of examples in a batch. Each split uses its own
+            sampling probability, computed by dividing this value by the split size.
+    """
     log(INFO, f"Data directory: {str(data_dir)}")
 
     transform = transforms.Compose(
@@ -277,32 +276,11 @@ def poisson_subsampler_cifar10(data_dir: Path, expected_batch_size: int) -> tupl
     train_sampling_rate = expected_batch_size / len(training_set)
     validation_sampling_rate = expected_batch_size / len(validation_set)
 
-    opcus_train_loader = DPDataLoader(training_set, sample_rate=train_sampling_rate)
-    opcus_validation_loader = DPDataLoader(validation_set, sample_rate=validation_sampling_rate)
+    return (
+        DPDataLoader(training_set, sample_rate=train_sampling_rate),
+        DPDataLoader(validation_set, sample_rate=validation_sampling_rate),
+    )
 
-
-    # NOTE these are uniform samplers with fixed sample size 
-    # poisson_sampler_training = RandomSampler(
-    #     data_source=training_set, replacement=True, num_samples=number_of_samples, generator=torch.Generator(device='cuda')
-    # )
-    # poisson_sampler_validataion = RandomSampler(
-    #     data_source=validation_set, replacement=True, num_samples=number_of_samples, generator=torch.Generator(device='cuda')
-    # )
-    # train_loader = DataLoader(training_set, batch_size=batch_size, sampler=poisson_sampler_training)
-    # validation_loader = DataLoader(validation_set, batch_size=batch_size, sampler=poisson_sampler_validataion)
-
-    # # NOTE for logging
-    # train_size, _ = next(iter(opcus_train_loader))
-    # validation_size, _ = next(iter(opcus_validation_loader))
-
-    # num_examples = {
-    #     "train_set": list(train_size.shape)[0],
-    #     "validation_set": list(validation_size.shape)[0],
-    # }
-    # log(INFO, "---------------")
-    # log(INFO, num_examples)
-
-    return opcus_train_loader, opcus_validation_loader
 
 def load_cifar10_test_data(
     data_dir: Path, batch_size: int, sampler: LabelBasedSampler | None = None
@@ -360,34 +338,26 @@ def load_femnist_data(
     batch_size: int,
     client_num: int,
     partition_by: str = "writer_id",
-    # sampler: LabelBasedSampler | None = None,
     transform: Callable | None = None,
     target_transform: Callable | None = None,
-    # dataset_converter: DatasetConverter | None = None,
     validation_proportion: float = 0.2,
     num_workers: int = 0,
-    # hash_key: int | None = None,
+    federated_dataset: FederatedDataset | None = None,
 ) -> tuple[DataLoader, DataLoader, dict[str, int]]:
-    """
-    Load the federated extended MNIST (FEMNIST) dataset
-    """
-
-    log(INFO, f"Loading FEMNIST data...")
+    """Load training and validation data for one FEMNIST writer."""
+    log(INFO, "Loading FEMNIST data...")
 
     if transform is None:
         transform = transforms.ToTensor()
-    
+
     training_set, validation_set = get_train_and_val_femnist_datasets(
-        client_num, partition_by, transform, target_transform, validation_proportion
+        client_num,
+        partition_by,
+        transform,
+        target_transform,
+        validation_proportion,
+        federated_dataset,
     )
-
-    # if sampler is not None:
-    #     training_set = sampler.subsample(training_set)
-    #     validation_set = sampler.subsample(validation_set)
-
-    # if dataset_converter is not None:
-    #     training_set = dataset_converter.convert_dataset(training_set)
-    #     validation_set = dataset_converter.convert_dataset(validation_set)
 
     train_loader = DataLoader(training_set, batch_size=batch_size, shuffle=True, num_workers=num_workers)
     validation_loader = DataLoader(validation_set, batch_size=batch_size, num_workers=num_workers)
@@ -395,30 +365,44 @@ def load_femnist_data(
     num_examples = {"train_set": len(training_set), "validation_set": len(validation_set)}
     return train_loader, validation_loader, num_examples
 
+
 def get_train_and_val_femnist_datasets(
     client_num: int,
     partition_by: str = "writer_id",
     transform: Callable | None = None,
     target_transform: Callable | None = None,
     validation_proportion: float = 0.2,
-    # hash_key: int | None = None,
+    federated_dataset: FederatedDataset | None = None,
 ) -> tuple[TensorDataset, TensorDataset]:
-    
-    train_data, train_targets, val_data, val_targets = get_split_femnist_data_and_target_tensors(client_num, partition_by, validation_proportion)
+    train_data, train_targets, val_data, val_targets = get_split_femnist_data_and_target_tensors(
+        client_num,
+        partition_by,
+        validation_proportion,
+        federated_dataset,
+    )
 
     training_set = TensorDataset(train_data, train_targets, transform=transform, target_transform=target_transform)
     validation_set = TensorDataset(val_data, val_targets, transform=transform, target_transform=target_transform)
 
     return training_set, validation_set
 
-def get_split_femnist_data_and_target_tensors(client_num: int, partition_by: str = "writer_id", validation_proportion: float = 0.2) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
-    femnist_dataset = FederatedDataset(
-        dataset="flwrlabs/femnist",
-        partitioners={"train": NaturalIdPartitioner(partition_by=partition_by)}
-    )
-    partition = femnist_dataset.load_partition(partition_id=client_num)
 
-    split_dict = partition.train_test_split(test_size = validation_proportion)
-    train, val = split_dict['train'], split_dict['test']
+def get_split_femnist_data_and_target_tensors(
+    client_num: int,
+    partition_by: str = "writer_id",
+    validation_proportion: float = 0.2,
+    federated_dataset: FederatedDataset | None = None,
+) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
+    if federated_dataset is None:
+        federated_dataset = FederatedDataset(
+            dataset="flwrlabs/femnist",
+            partitioners={"train": NaturalIdPartitioner(partition_by=partition_by)},
+        )
+    partition = federated_dataset.load_partition(partition_id=client_num)
 
-    return train['image'], train['character'], val['image'], val['character']
+    # A logical FEMNIST writer may be executed by different physical workers across rounds. Deriving the split from
+    # the logical partition ID keeps that writer's training and validation records stable across worker assignments.
+    split_dict = partition.train_test_split(test_size=validation_proportion, seed=client_num)
+    train, val = split_dict["train"], split_dict["test"]
+
+    return train["image"], train["character"], val["image"], val["character"]

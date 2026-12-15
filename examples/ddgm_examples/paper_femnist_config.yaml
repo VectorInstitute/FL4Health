@@ -1,0 +1,48 @@
+# DDGM variant using the training settings of Kairouz et al. (arXiv:2102.06387v4, Section 5).
+paper_reproduction: true
+n_server_rounds: 1500
+n_clients: 3400
+# Each of the 100 workers samples its own 34 writers independently with probability 1/34.
+# clients_per_round is the expected number of writers and the fixed public averaging denominator.
+poisson_sampling: true
+clients_per_round: 100
+n_worker_clients: 100
+privacy_amplification_sampling_ratio: 0.029411764705882353
+# Match the dedicated Slurm allocation. This also prevents nested DataLoader worker pools in each Flower process.
+n_clients_per_node: 112
+
+dataset: "femnist"
+femnist_data_source: "tff"
+dataset_path: "examples/datasets/tff_femnist"
+batch_size: 20
+local_epochs: 1
+client_learning_rate: 0.032
+global_lr: 1.0
+momentum: 0.9
+checkpoint_path: "examples/ddgm_examples/artifacts/paper_femnist"
+experiment_seed: 42
+reference_model_initialization: true
+model_initialization_seed: 0
+
+enable_dp: true
+# The amplified target assumes only the aggregates are released and the sample stays private.
+# Set poisson_sampling to false on both endpoints for the fixed-size sampling comparison.
+target_epsilon: 10.0
+approximate_dp_delta: 0.0002941176470588235  # 1 / 3400
+clipping_bound: 0.03
+bias: 0.6065306597126334
+k_stddevs: 3
+model_integer_range_exponent: 16
+sign_vector_seed: 42
+
+# Match the reference implementation: evaluate the global model on all 77,483 official test examples every round.
+central_evaluation: true
+central_evaluation_batch_size: 64
+central_evaluation_num_workers: 0
+central_evaluation_final_average_rounds: 100
+server_torch_threads: 12
+
+# The paper run returns only the modular DDGM payload. Use a separate short preflight with debug mode if needed.
+debug_mode: false
+# Each client exchanges cancelling masks with ten peers. Every selected client must finish; there is no dropout release.
+secure_aggregation_num_neighbors: 10

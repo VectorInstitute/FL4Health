@@ -126,19 +126,29 @@ class FlServer(Server):
         pass
 
     def report_centralized_eval(self, history: History, num_rounds: int) -> None:
-        if len(history.losses_centralized) == 0:
-            return
+        # Flower records every history value together with its server round. Metric series are not necessarily dense:
+        # for example, a final summary metric can occur only in the last round. Merge values by their explicit round
+        # identifiers instead of assuming that list positions are aligned across loss and metric series.
+        losses_by_round = dict(history.losses_centralized)
+        metrics_by_round: dict[int, dict[str, Scalar]] = {}
+        for metric_name, values in history.metrics_centralized.items():
+            for server_round, value in values:
+                metrics_by_round.setdefault(server_round, {})[metric_name] = value
 
-        # Parse and report history for loss and metrics on centralized validation set.
-        for round in range(num_rounds):
-            self.reports_manager.report(
-                {"val - loss - centralized": history.losses_centralized[round][1]},
-                round + 1,
-            )
-            round_metrics = {}
-            for metric, vals in history.metrics_centralized.items():
-                round_metrics.update({metric: vals[round][1]})
-            self.reports_manager.report({"eval_round_metrics_centralized": round_metrics}, round + 1)
+        recorded_rounds = sorted(losses_by_round.keys() | metrics_by_round.keys())
+        for server_round in recorded_rounds:
+            if not 0 <= server_round <= num_rounds:
+                log(
+                    WARNING,
+                    f"Reporting centralized history for round {server_round}, outside the configured range "
+                    f"[0, {num_rounds}]",
+                )
+            report_data: dict[str, Scalar | dict[str, Scalar]] = {}
+            if server_round in losses_by_round:
+                report_data["val - loss - centralized"] = losses_by_round[server_round]
+            if server_round in metrics_by_round:
+                report_data["eval_round_metrics_centralized"] = metrics_by_round[server_round]
+            self.reports_manager.report(report_data, server_round)
 
     def fit_with_per_round_checkpointing(self, num_rounds: int, timeout: float | None) -> tuple[History, float]:
         """

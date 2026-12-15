@@ -1,0 +1,39 @@
+# Reduced-compute FEMNIST profile anchored to arXiv:2102.06387v4 Section 5.2.
+# Fifty physical Flower workers multiplex the full 3,400-writer logical population. In each round the server samples
+# 50 distinct logical writers uniformly without replacement; sampling is independent across rounds.
+n_server_rounds: 1000
+n_clients: 3400
+clients_per_round: 50
+n_worker_clients: 50
+privacy_amplification_sampling_ratio: 0.014705882352941176
+
+# The Slurm allocation gives every worker one CPU and leaves headroom for the server. Keeping this value at least as
+# large as the allocated CPU count disables nested DataLoader worker pools.
+n_clients_per_node: 64
+
+dataset: "femnist"
+batch_size: 20
+local_epochs: 1
+client_learning_rate: 0.032
+global_lr: 1.0
+momentum: 0.9
+checkpoint_path: "examples/ddgm_examples/artifacts/reduced_femnist_1000"
+experiment_seed: 20260828
+# Sampling uses OS randomness. This debug profile also accepts a deterministic logical_sampling_seed.
+
+enable_dp: true
+target_epsilon: 10.0
+approximate_dp_delta: 0.0002941176470588235  # 1 / 3400
+clipping_bound: 0.03
+bias: 0.6065306597126334  # exp(-0.5)
+k_stddevs: 3
+model_integer_range_exponent: 16
+sign_vector_seed: 42
+
+# Client-side evaluation uses a separately sampled cohort and the Flower dataset's per-writer 20% holdouts. It is a
+# progress metric, not the paper's centralized TensorFlow Federated test split. Evaluating every ten rounds avoids
+# doubling the cost of the experiment.
+federated_evaluation_interval: 10
+
+# Debug mode exposes individual updates and metrics. The noise target provides no privacy guarantee in this run.
+debug_mode: true

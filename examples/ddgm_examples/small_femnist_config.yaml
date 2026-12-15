@@ -1,0 +1,32 @@
+# Small-cohort FEMNIST learning run. This is intended to reproduce the paper's training behavior on one workstation,
+# not its 3,400-writer privacy point. Epsilon=100 is deliberately relaxed because only four noise shares are summed.
+n_server_rounds: 30
+n_clients: 10
+clients_per_round: 4
+privacy_amplification_sampling_ratio: 0.4
+
+# The launcher runs ten client processes on the same four-core allocation. This leaves data loading in the client
+# process instead of creating nested worker pools.
+n_clients_per_node: 10
+
+dataset: "femnist"
+batch_size: 20
+local_epochs: 1
+client_learning_rate: 0.032
+global_lr: 1.0
+momentum: 0.9
+checkpoint_path: "examples/ddgm_examples/artifacts/small_femnist"
+experiment_seed: 20260827
+
+enable_dp: true
+target_epsilon: 100.0
+approximate_dp_delta: 0.1  # 1 / the 10-writer population
+clipping_bound: 0.03
+bias: 0.6065306597126334  # exp(-0.5), as in the paper
+k_stddevs: 4
+model_integer_range_exponent: 16
+sign_vector_seed: 42
+
+# The debug payload lets the server compare the decoded modular aggregate with the unprotected aggregate. It exposes
+# each individual update to the server, so this run is a numerical/learning experiment, not a private deployment.
+debug_mode: true

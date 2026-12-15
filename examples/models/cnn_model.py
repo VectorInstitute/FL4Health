@@ -86,7 +86,7 @@ class SkinCancerNet(nn.Module):
 
 
 class FEMnistNet(nn.Module):
-    def __init__(self) -> None:
+    def __init__(self, *, reference_initialization: bool = False, initialization_seed: int = 0) -> None:
         super().__init__()
         self.conv1 = nn.Conv2d(1, 32, kernel_size=3, padding=0)  # -> 32×26×26
         self.pool = nn.MaxPool2d(2, 2)  # -> 32×13×13
@@ -96,6 +96,15 @@ class FEMnistNet(nn.Module):
         self.fc1 = nn.Linear(64 * 11 * 11, 128)
         self.dropout2 = nn.Dropout(p=0.5)
         self.fc2 = nn.Linear(128, 62)  # EMNIST "byclass" has 62 classes
+
+        if reference_initialization:
+            # The paper authors' TensorFlow model explicitly uses GlorotUniform kernels and zero biases.
+            # A private generator avoids perturbing training, dropout, client-sampling, or DP random streams.
+            generator = torch.Generator(device="cpu").manual_seed(initialization_seed)
+            for layer in (self.conv1, self.conv2, self.fc1, self.fc2):
+                nn.init.xavier_uniform_(layer.weight, generator=generator)
+                if layer.bias is not None:
+                    nn.init.zeros_(layer.bias)
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         x = F.relu(self.conv1(x))

@@ -1,29 +1,28 @@
-# YAML parser's must-have configs
+# A smaller paper-style FEMNIST profile for development. All 500 clients must connect;
+# exactly 50 are sampled without replacement in every training round.
 n_server_rounds: 500
-
-# must have at least 3 clients
-n_clients: 500    # set this parameter in run.sh as well
-n_clients_per_node: 15 # match this parameter with the client slurm script 
+n_clients: 500
+clients_per_round: 50
 privacy_amplification_sampling_ratio: 0.1
-batch_size: 30
-momentum: 0.9
+n_clients_per_node: 15
 
 dataset: "femnist"
-
-
-# Other configs
-# local_epochs: None
-local_steps: 40
-global_lr: 1
+batch_size: 20
+local_epochs: 1
+client_learning_rate: 0.032
+global_lr: 1.0
+momentum: 0.9
 checkpoint_path: "examples/ddgm_examples"
 
-# privacy parameters
-enable_dp: false
-clipping_bound: 3
-noise_multiplier: 1
-bias: 0.06
+# Distributed discrete Gaussian parameters. sigma and gamma are jointly calibrated at server startup.
+enable_dp: true
+target_epsilon: 10.0
+approximate_dp_delta: 0.002  # 1 / n_clients
+clipping_bound: 0.03
+bias: 0.6065306597126334  # exp(-1/2), as in the paper experiments
+k_stddevs: 4
+model_integer_range_exponent: 16
 sign_vector_seed: 42
-model_integer_range_exponent: 16   # modulus = 2^model_integer_range_exponent
 
-# mode: diff_params or params TODO: add gradient
-clipping_object: "diff_params"
+# Enable plaintext only in an explicit local debugging profile on both sides.
+debug_mode: false
