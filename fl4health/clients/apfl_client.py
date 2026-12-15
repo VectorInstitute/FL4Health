@@ -7,11 +7,11 @@ from torch.optim import Optimizer
 
 from fl4health.checkpointing.client_module import ClientCheckpointAndStateModule
 from fl4health.clients.basic_client import BasicClient
+from fl4health.metrics.base_metrics import Metric
 from fl4health.model_bases.apfl_base import ApflModule
 from fl4health.parameter_exchange.layer_exchanger import FixedLayerExchanger
 from fl4health.reporting.base_reporter import BaseReporter
 from fl4health.utils.losses import LossMeterType, TrainingLosses
-from fl4health.utils.metrics import Metric
 from fl4health.utils.typing import TorchFeatureType, TorchInputType, TorchPredType, TorchTargetType
 
 
@@ -28,18 +28,19 @@ class ApflClient(BasicClient):
         client_name: str | None = None,
     ) -> None:
         """
-        Client specifically implementing the APFL Algorithm: https://arxiv.org/abs/2003.13461
+        Client specifically implementing the APFL Algorithm: https://arxiv.org/abs/2003.13461.
+
         Twin models are trained. One of them is globally shared by all clients and aggregated on the server.
         The other is strictly trained locally by each client. Predictions are made by a convex combination of the
         models.
 
         Args:
-            data_path (Path): path to the data to be used to load the data for client-side training
-            metrics (Sequence[Metric]): Metrics to be computed based on the labels and predictions of the client model
-            device (torch.device): Device indicator for where to send the model, batches, labels etc. Often 'cpu' or
-                'cuda'
+            data_path (Path): path to the data to be used to load the data for client-side training.
+            metrics (Sequence[Metric]): Metrics to be computed based on the labels and predictions of the client model.
+            device (torch.device): Device indicator for where to send the model, batches, labels etc. Often "cpu" or
+                "cuda".
             loss_meter_type (LossMeterType, optional): Type of meter used to track and compute the losses over
-                each batch. Defaults to LossMeterType.AVERAGE.
+                each batch. Defaults to ``LossMeterType.AVERAGE``.
             checkpoint_and_state_module (ClientCheckpointAndStateModule | None, optional): A module meant to handle
                 both checkpointing and state saving. The module, and its underlying model and state checkpointing
                 components will determine when and how to do checkpointing during client-side training.
@@ -47,7 +48,7 @@ class ApflClient(BasicClient):
             reporters (Sequence[BaseReporter] | None, optional): A sequence of FL4Health reporters which the client
                 should send data to. Defaults to None.
             progress_bar (bool, optional): Whether or not to display a progress bar during client training and
-                validation. Uses tqdm. Defaults to False
+                validation. Uses ``tqdm``. Defaults to False
             client_name (str | None, optional): An optional client name that uniquely identifies a client.
                 If not passed, a hash is randomly generated. Client state will use this as part of its state file
                 name. Defaults to None.
@@ -72,8 +73,8 @@ class ApflClient(BasicClient):
 
     def update_after_step(self, step: int, current_round: int | None = None) -> None:
         """
-        Called after local train step on client. step is an integer that represents
-        the local training step that was most recently completed.
+        Called after local train step on client. Step is an integer that represents the local training step that was
+        most recently completed.
         """
         if self.is_start_of_local_training(step) and self.model.adaptive_alpha:
             self.model.update_alpha()
@@ -127,16 +128,16 @@ class ApflClient(BasicClient):
         For APFL, the loss will be the personal loss and the additional losses are the global and local loss.
 
         Args:
-            preds (dict[str, torch.Tensor]): Prediction(s) of the model(s) indexed by name.
-            features (dict[str, torch.Tensor]): Feature(s) of the model(s) indexed by name.
-            target (torch.Tensor): Ground truth data to evaluate predictions against.
+            preds (TorchPredType): Prediction(s) of the model(s) indexed by name.
+            features (TorchFeatureType): Feature(s) of the model(s) indexed by name.
+            target (TorchTargetType): Ground truth data to evaluate predictions against.
 
         Returns:
-            tuple[torch.Tensor, dict[str, torch.Tensor]]; A tuple with:
-                - The tensor for the personal loss
-                - A dictionary of with `global_loss` and `local_loss` keys and their calculated values
-        """
+            (tuple[torch.Tensor, dict[str, torch.Tensor]]): A tuple with:
 
+                - The tensor for the personal loss
+                - A dictionary of with "global_loss" and "local_loss" keys and their calculated values
+        """
         assert isinstance(preds, dict)
         personal_loss = self.criterion(preds["personal"], target)
         global_loss = self.criterion(preds["global"], target)
@@ -147,11 +148,9 @@ class ApflClient(BasicClient):
 
     def set_optimizer(self, config: Config) -> None:
         optimizers = self.get_optimizer(config)
-        assert isinstance(optimizers, dict) and set(("global", "local")) == set(optimizers.keys())
+        assert isinstance(optimizers, dict) and {"global", "local"} == set(optimizers.keys())
         self.optimizers = optimizers
 
     def get_optimizer(self, config: Config) -> dict[str, Optimizer]:
-        """
-        Returns a dictionary with global and local optimizers with string keys 'global' and 'local' respectively.
-        """
+        """Returns a dictionary with global and local optimizers with string keys "global" and "local" respectively."""
         raise NotImplementedError

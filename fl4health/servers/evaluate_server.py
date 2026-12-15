@@ -30,6 +30,8 @@ class EvaluateServer(Server):
         reporters: Sequence[BaseReporter] | None = None,
     ) -> None:
         """
+        Server meant to facilitate federated evaluation only (that is, no training).
+
         Args:
             client_manager (ClientManager): Determines the mechanism by which clients are sampled by the server, if
                 they are to be sampled at all.
@@ -42,7 +44,6 @@ class EvaluateServer(Server):
                  Defaults to None.
             accept_failures (bool, optional): Whether or not accept rounds containing failures. Defaults to True.
             min_available_clients (int, optional): Minimum number of total clients in the system. Defaults to 1.
-                Defaults to 1.
             reporters (Sequence[BaseReporter], optional): A sequence of FL4Health reporters which the client should
                 send data to.
         """
@@ -60,8 +61,7 @@ class EvaluateServer(Server):
         if self.fraction_evaluate < 1.0:
             log(
                 INFO,
-                f"Fraction Evaluate is {self.fraction_evaluate}. "
-                "Thus, some clients may not participate in evaluation",
+                f"Fraction Evaluate is {self.fraction_evaluate}. Thus, some clients may not participate in evaluation",
             )
         self.server_name = generate_hash()
         self.reporters = [] if reporters is None else list(reporters)
@@ -71,7 +71,7 @@ class EvaluateServer(Server):
     def load_model_checkpoint_to_parameters(self) -> Parameters:
         assert self.model_checkpoint_path
         log(INFO, f"Loading model checkpoint at: {self.model_checkpoint_path.__str__()}")
-        model = torch.load(self.model_checkpoint_path)
+        model = torch.load(self.model_checkpoint_path, weights_only=False)
         # Extracting all parameters from the model to be sent to the clients
         parameters = ndarrays_to_parameters([val.cpu().numpy() for _, val in model.state_dict().items()])
         log(INFO, "Model loaded and state converted to parameters")
@@ -88,7 +88,7 @@ class EvaluateServer(Server):
                 If none, then it will wait for the minimum number to respond indefinitely.
 
         Returns:
-            tuple[History, float]: The first element of the tuple is a History object containing the aggregated
+            (tuple[History, float]): The first element of the tuple is a ``History`` object containing the aggregated
                 metrics returned from the clients. Tuple also contains elapsed time in seconds for round.
         """
         history = History()
@@ -143,12 +143,11 @@ class EvaluateServer(Server):
                 If none, then it will wait for the minimum number to respond indefinitely.
 
         Returns:
-            tuple[float | None, dict[str, Scalar], EvaluateResultsAndFailures] | None: The first value is the
+            (tuple[float | None, dict[str, Scalar], EvaluateResultsAndFailures] | None): The first value is the
                 loss, which is ignored since we pack loss from the global and local models into the metrics dictionary
                 The second is the aggregated metrics passed from the clients, the third is the set of raw results and
                 failure objects returned by the clients.
         """
-
         # Get clients and their respective instructions from client manager
         client_instructions = self.configure_evaluate()
 
@@ -190,7 +189,7 @@ class EvaluateServer(Server):
         sampled.
 
         Returns:
-            list[tuple[ClientProxy, EvaluateIns]]: List of configuration instructions for the clients selected by the
+            (list[tuple[ClientProxy, EvaluateIns]]): List of configuration instructions for the clients selected by the
                 client manager for evaluation. These configuration objects are sent to the clients to customize
                 evaluation.
         """
@@ -221,7 +220,7 @@ class EvaluateServer(Server):
         failures: list[tuple[ClientProxy, EvaluateRes] | BaseException],
     ) -> tuple[float | None, dict[str, Scalar]]:
         """
-        Aggregate evaluation results using the evaluate_metrics_aggregation_fn provided. Note that a dummy loss is
+        Aggregate evaluation results using the ``evaluate_metrics_aggregation_fn`` provided. Note that a dummy loss is
         returned as we assume that it was packed into the metrics dictionary for this functionality.
 
         Args:
@@ -232,7 +231,7 @@ class EvaluateServer(Server):
                 raised.
 
         Returns:
-            tuple[float | None, dict[str, Scalar]]: A dummy float for the "loss" (these are packed with the metrics)
+            (tuple[float | None, dict[str, Scalar]]): A dummy float for the "loss" (these are packed with the metrics)
                 and the aggregated metrics dictionary.
         """
         if not results:

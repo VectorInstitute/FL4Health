@@ -5,8 +5,9 @@ from functools import partial
 from logging import INFO
 from pathlib import Path
 
-from fl4health.checkpointing.checkpointer import PerRoundStateCheckpointer
 from fl4health.checkpointing.client_module import ClientCheckpointAndStateModule
+from fl4health.checkpointing.state_checkpointer import ClientStateCheckpointer
+
 
 with warnings.catch_warnings():
     # Silence deprecation warnings from sentry sdk due to flwr and wandb
@@ -17,11 +18,11 @@ with warnings.catch_warnings():
 import flwr as fl
 import torch
 from flwr.common.logger import log, update_console_handler
-from torchmetrics.classification import Dice
-from torchmetrics.segmentation import GeneralizedDiceScore
+from torchmetrics.segmentation import DiceScore, GeneralizedDiceScore
 
 from fl4health.clients.nnunet_client import NnunetClient
-from fl4health.utils.metrics import TorchMetric, TransformsMetric
+from fl4health.metrics import TorchMetric
+from fl4health.metrics.compound_metrics import TransformsMetric
 from fl4health.utils.nnunet_utils import collapse_one_hot_tensor, get_segs_from_probs
 
 
@@ -37,7 +38,6 @@ def main(
     intermediate_client_state_dir: str | None = None,
     client_name: str | None = None,
 ) -> None:
-
     # Log device and server address
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     log(INFO, f"Using device: {device}")
@@ -53,7 +53,7 @@ def main(
     )
     # The Dice class requires preds to be ohe, but targets to not be ohe
     dice2 = TransformsMetric(
-        metric=TorchMetric(name="dice2", metric=Dice(num_classes=2, ignore_index=0).to(device)),
+        metric=TorchMetric(name="dice2", metric=DiceScore(num_classes=2, include_background=False).to(device)),
         pred_transforms=[torch.sigmoid],
         target_transforms=[partial(collapse_one_hot_tensor, dim=1)],
     )
@@ -62,7 +62,7 @@ def main(
 
     if intermediate_client_state_dir is not None:
         checkpoint_and_state_module = ClientCheckpointAndStateModule(
-            state_checkpointer=PerRoundStateCheckpointer(Path(intermediate_client_state_dir))
+            state_checkpointer=ClientStateCheckpointer(Path(intermediate_client_state_dir))
         )
     else:
         checkpoint_and_state_module = None
@@ -111,7 +111,7 @@ if __name__ == "__main__":
         required=False,
         help="[OPTIONAL] The nnunet data identifier prefix to use. The final \
             data identifier will be the 'prefix_config' where config is the \
-            nnunet config (eg. 2d, 3d_fullres, etc.). If preprocessed data \
+            nnunet config (e.g. 2d, 3d_fullres, etc.). If preprocessed data \
             already exists can be used to specify which preprocessed data to \
             use. The default prefix is the plans name used during training (see \
             the --save-plans flag)",

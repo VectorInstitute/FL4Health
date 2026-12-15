@@ -39,9 +39,9 @@ class FedDgGaAdaptiveConstraint(FedDgGa):
         """
         Strategy for the FedDG-GA algorithm (Federated Domain Generalization with Generalization Adjustment,
         Zhang et al. 2023) combined with the Adaptive Strategy for Auxiliary constraints like FedProx. See
-        documentation on FedAvgWithAdaptiveConstraint for more information.
+        documentation on ``FedAvgWithAdaptiveConstraint`` for more information.
 
-        NOTE: Initial parameters are NOT optional. They must be passed for this strategy.
+        **NOTE**: Initial parameters are **NOT** optional. They must be passed for this strategy.
 
         Args:
             min_fit_clients (int, optional): Minimum number of clients used during training. Defaults to 2.
@@ -74,13 +74,12 @@ class FedDgGaAdaptiveConstraint(FedDgGa):
                 proximal weight in the adaptive setting. Defaults to False.
             fairness_metric (FairnessMetric | None, optional): he metric to evaluate the local model of each
                 client against the global model in order to determine their adjustment weight for aggregation.
-                Can be set to any default metric in FairnessMetricType or set to use a custom metric.
-                Optional, default is FairnessMetric(FairnessMetricType.LOSS) when specified as None.
+                Can be set to any default metric in ``FairnessMetricType`` or set to use a custom metric.
+                Optional, default is ``FairnessMetric(FairnessMetricType.LOSS)`` when specified as None.
             adjustment_weight_step_size (float, optional): The step size to determine the magnitude of change for
-                the generalization adjustment weight. It has to be 0 < adjustment_weight_step_size < 1.
+                the generalization adjustment weight. It has to be ``0 < adjustment_weight_step_size < 1.``
                 Optional, default is 0.2.
         """
-
         self.loss_weight = initial_loss_weight
         self.adapt_loss_weight = adapt_loss_weight
 
@@ -91,8 +90,8 @@ class FedDgGaAdaptiveConstraint(FedDgGa):
 
         self.previous_loss = float("inf")
 
-        self.server_model_weights = parameters_to_ndarrays(initial_parameters)
-        initial_parameters.tensors.extend(ndarrays_to_parameters([np.array(initial_loss_weight)]).tensors)
+        if initial_parameters:
+            self.add_auxiliary_information(initial_parameters)
 
         super().__init__(
             min_fit_clients=min_fit_clients,
@@ -112,6 +111,18 @@ class FedDgGaAdaptiveConstraint(FedDgGa):
         self.parameter_packer = ParameterPackerAdaptiveConstraint()
         self.weighted_train_losses = weighted_train_losses
 
+    def add_auxiliary_information(self, original_parameters: Parameters) -> None:
+        """
+        Function for adding in the ``loss_weight`` to the provided set of parameters. This function is meant to be
+        called after a server requests model weight initialization from a client, allowing the proper information to
+        be included with the model parameters when sent to all clients for model initialization etc.
+
+        Args:
+            original_parameters (Parameters): Original set of parameters provided by a client for model weight
+                initialization
+        """
+        original_parameters.tensors.extend(ndarrays_to_parameters([np.array(self.loss_weight)]).tensors)
+
     def aggregate_fit(
         self,
         server_round: int,
@@ -127,9 +138,9 @@ class FedDgGaAdaptiveConstraint(FedDgGa):
         seen on the clients.
 
         Args:
-            server_round: (int) the current server round.
+            server_round: (int) The current server round.
             results: (list[tuple[ClientProxy, FitRes]]) The clients' fit results.
-            failures: (list[tuple[ClientProxy, FitRes] | BaseException]) the clients' fit failures.
+            failures: (list[tuple[ClientProxy, FitRes] | BaseException]) The clients' fit failures.
 
         Returns:
             (tuple[Parameters | None, dict[str, Scalar]]) A tuple containing the aggregated parameters
@@ -173,16 +184,16 @@ class FedDgGaAdaptiveConstraint(FedDgGa):
         This function takes results returned from a fit round from each of the participating clients and unpacks the
         information into the appropriate objects. The parameters contained in the FitRes object are unpacked to
         separate the model weights from the training losses. The model weights are reinserted into the parameters
-        of the FitRes objects and the losses (along with sample counts) are placed in a list and returned
+        of the FitRes objects and the losses (along with sample counts) are placed in a list and returned.
 
-        NOTE: The results that are passed to this function are MODIFIED IN-PLACE
+        **NOTE**: The results that are passed to this function are **MODIFIED IN-PLACE**.
 
         Args:
             results (list[tuple[ClientProxy, FitRes]]): The results produced in a fitting round by each of the clients
                 these the FitRes object contains both model weights and training losses which need to be processed.
 
         Returns:
-            list[tuple[int, float]]: A list of the training losses produced by client training
+            (list[tuple[int, float]]): A list of the training losses produced by client training
         """
         train_losses_and_counts: list[tuple[int, float]] = []
         for _, fit_res in results:
@@ -198,17 +209,17 @@ class FedDgGaAdaptiveConstraint(FedDgGa):
 
     def _maybe_update_constraint_weight_param(self, loss: float) -> None:
         """
-        Update constraint weight parameter if adaptive_loss_weight is set to True. Regardless of whether adaptivity
+        Update constraint weight parameter if ``adaptive_loss_weight`` is set to True. Regardless of whether adaptivity
         is turned on at this time, the previous loss seen by the server is updated.
+
+        **NOTE**: For adaptive constraint losses, including FedProx, this loss is exchanged (along with the
+        weights) by each client and is the VANILLA loss that does not include the additional penalty losses.
 
         Args:
             loss (float): This is the loss to which we compare the previous loss seen by the server. For Adaptive
-            Constraint clients this should be the aggregated training loss seen by each client participating in
-            training.
-            NOTE: For adaptive constraint losses, including FedProx, this loss is exchanged (along with the weights)
-            by each client and is the VANILLA loss that does not include the additional penalty losses.
+                Constraint clients this should be the aggregated training loss seen by each client participating in
+                training.
         """
-
         if self.adapt_loss_weight:
             if loss <= self.previous_loss:
                 self.loss_weight_patience_counter += 1

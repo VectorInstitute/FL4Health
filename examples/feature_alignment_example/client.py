@@ -7,18 +7,19 @@ import flwr as fl
 import numpy as np
 import pandas as pd
 import torch
-import torch.nn as nn
 from flwr.common.logger import log
 from flwr.common.typing import Config
 from sklearn.preprocessing import MaxAbsScaler
+from torch import nn
 from torch.nn.modules.loss import _Loss
 from torch.optim import Optimizer
 from torch.utils.data import DataLoader, TensorDataset
 
 from examples.models.mlp_classifier import MLP
 from fl4health.clients.tabular_data_client import TabularDataClient
+from fl4health.metrics import Accuracy
+from fl4health.metrics.base_metrics import Metric
 from fl4health.utils.config import narrow_dict_type
-from fl4health.utils.metrics import Accuracy, Metric
 
 
 class Mimic3TabularDataClient(TabularDataClient):
@@ -72,8 +73,7 @@ class Mimic3TabularDataClient(TabularDataClient):
         return torch.nn.CrossEntropyLoss()
 
     def get_data_frame(self, config: Config) -> pd.DataFrame:
-        df = pd.read_csv(self.data_path)
-        return df
+        return pd.read_csv(self.data_path)
 
 
 if __name__ == "__main__":

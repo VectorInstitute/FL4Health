@@ -3,20 +3,20 @@ from pathlib import Path
 
 import flwr as fl
 import torch
-import torch.nn as nn
 from flwr.common.typing import Config
+from torch import nn
 from torch.nn.modules.loss import _Loss
 from torch.optim import Optimizer
 from torch.utils.data import DataLoader
 
 from examples.models.cnn_model import Net
 from fl4health.clients.partial_weight_exchange_client import PartialWeightExchangeClient
+from fl4health.metrics import Accuracy
 from fl4health.parameter_exchange.parameter_exchanger_base import ParameterExchanger
 from fl4health.parameter_exchange.parameter_selection_criteria import largest_final_magnitude_scores
 from fl4health.parameter_exchange.sparse_coo_parameter_exchanger import SparseCooParameterExchanger
 from fl4health.utils.config import narrow_dict_type
 from fl4health.utils.load_data import load_cifar10_data
-from fl4health.utils.metrics import Accuracy
 
 
 class CifarSparseCooTensorClient(PartialWeightExchangeClient):
@@ -38,11 +38,10 @@ class CifarSparseCooTensorClient(PartialWeightExchangeClient):
         sparsity_level = narrow_dict_type(config, "sparsity_level", float)
         # The user may pass in a different score_gen_function to allow for alternative
         # selection criterion.
-        parameter_exchanger = SparseCooParameterExchanger(
+        return SparseCooParameterExchanger(
             sparsity_level=sparsity_level,
             score_gen_function=largest_final_magnitude_scores,
         )
-        return parameter_exchanger
 
 
 if __name__ == "__main__":

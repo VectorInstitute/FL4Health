@@ -7,8 +7,8 @@ import torch
 from flwr.common.logger import log
 
 from fl4health.datasets.rxrx1.load_data import load_rxrx1_test_data
+from fl4health.metrics import Accuracy
 from fl4health.utils.dataset import TensorDataset
-from fl4health.utils.metrics import Accuracy
 from research.rxrx1.utils import (
     evaluate_rxrx1_model,
     get_all_run_folders,
@@ -21,6 +21,7 @@ from research.rxrx1.utils import (
     load_last_global_model,
     write_measurement_results,
 )
+
 
 NUM_CLIENTS = 4
 BATCH_SIZE = 32
@@ -43,22 +44,22 @@ def main(
     test_results: dict[str, float] = {}
     metrics = [Accuracy("rxrx1_accuracy")]
 
-    all_pre_best_local_test_metrics = {run_folder_dir: 0.0 for run_folder_dir in all_run_folder_dir}
-    all_pre_last_local_test_metrics = {run_folder_dir: 0.0 for run_folder_dir in all_run_folder_dir}
-    all_post_best_local_test_metrics = {run_folder_dir: 0.0 for run_folder_dir in all_run_folder_dir}
-    all_post_last_local_test_metrics = {run_folder_dir: 0.0 for run_folder_dir in all_run_folder_dir}
+    all_pre_best_local_test_metrics = dict.fromkeys(all_run_folder_dir, 0.0)
+    all_pre_last_local_test_metrics = dict.fromkeys(all_run_folder_dir, 0.0)
+    all_post_best_local_test_metrics = dict.fromkeys(all_run_folder_dir, 0.0)
+    all_post_last_local_test_metrics = dict.fromkeys(all_run_folder_dir, 0.0)
 
-    all_best_server_test_metrics = {run_folder_dir: 0.0 for run_folder_dir in all_run_folder_dir}
-    all_last_server_test_metrics = {run_folder_dir: 0.0 for run_folder_dir in all_run_folder_dir}
+    all_best_server_test_metrics = dict.fromkeys(all_run_folder_dir, 0.0)
+    all_last_server_test_metrics = dict.fromkeys(all_run_folder_dir, 0.0)
 
     if eval_over_aggregated_test_data:
-        all_pre_best_local_agg_test_metrics = {run_folder_dir: 0.0 for run_folder_dir in all_run_folder_dir}
-        all_pre_last_local_agg_test_metrics = {run_folder_dir: 0.0 for run_folder_dir in all_run_folder_dir}
-        all_post_best_local_agg_test_metrics = {run_folder_dir: 0.0 for run_folder_dir in all_run_folder_dir}
-        all_post_last_local_agg_test_metrics = {run_folder_dir: 0.0 for run_folder_dir in all_run_folder_dir}
+        all_pre_best_local_agg_test_metrics = dict.fromkeys(all_run_folder_dir, 0.0)
+        all_pre_last_local_agg_test_metrics = dict.fromkeys(all_run_folder_dir, 0.0)
+        all_post_best_local_agg_test_metrics = dict.fromkeys(all_run_folder_dir, 0.0)
+        all_post_last_local_agg_test_metrics = dict.fromkeys(all_run_folder_dir, 0.0)
 
-        all_best_server_agg_test_metrics = {run_folder_dir: 0.0 for run_folder_dir in all_run_folder_dir}
-        all_last_server_agg_test_metrics = {run_folder_dir: 0.0 for run_folder_dir in all_run_folder_dir}
+        all_best_server_agg_test_metrics = dict.fromkeys(all_run_folder_dir, 0.0)
+        all_last_server_agg_test_metrics = dict.fromkeys(all_run_folder_dir, 0.0)
 
     if eval_over_aggregated_test_data:
         for client_number in range(NUM_CLIENTS):
@@ -79,7 +80,7 @@ def main(
         aggregated_num_examples = len(aggregated_dataset)
 
     for client_number in range(NUM_CLIENTS):
-        test_loader, _ = load_rxrx1_test_data(
+        test_loader, num_examples = load_rxrx1_test_data(
             data_path=Path(dataset_dir), client_num=client_number, batch_size=BATCH_SIZE
         )
 
@@ -114,7 +115,6 @@ def main(
                     local_run_metric * num_examples["eval_set"] / aggregated_num_examples
                 )
                 if eval_over_aggregated_test_data:
-
                     agg_local_run_metric = evaluate_rxrx1_model(local_model, aggregated_test_loader, metrics, device)
                     log(
                         INFO,
@@ -140,7 +140,6 @@ def main(
                 )
 
                 if eval_over_aggregated_test_data:
-
                     agg_local_run_metric = evaluate_rxrx1_model(local_model, aggregated_test_loader, metrics, device)
                     log(
                         INFO,
@@ -166,7 +165,6 @@ def main(
                 )
 
                 if eval_over_aggregated_test_data:
-
                     agg_local_run_metric = evaluate_rxrx1_model(local_model, aggregated_test_loader, metrics, device)
                     log(
                         INFO,
@@ -192,7 +190,6 @@ def main(
                 )
 
                 if eval_over_aggregated_test_data:
-
                     agg_local_run_metric = evaluate_rxrx1_model(local_model, aggregated_test_loader, metrics, device)
                     log(
                         INFO,
@@ -218,7 +215,6 @@ def main(
                 )
 
                 if eval_over_aggregated_test_data:
-
                     agg_server_run_metric = evaluate_rxrx1_model(server_model, aggregated_test_loader, metrics, device)
                     log(
                         INFO,
@@ -244,7 +240,6 @@ def main(
                 )
 
                 if eval_over_aggregated_test_data:
-
                     agg_server_run_metric = evaluate_rxrx1_model(server_model, aggregated_test_loader, metrics, device)
                     log(
                         INFO,

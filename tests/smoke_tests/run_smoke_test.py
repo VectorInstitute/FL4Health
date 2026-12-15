@@ -1,4 +1,5 @@
 import asyncio
+import contextlib
 import json
 import logging
 import re
@@ -13,6 +14,7 @@ from six.moves import urllib
 
 from fl4health.utils.load_data import load_cifar10_data, load_mnist_data
 
+
 logging.basicConfig(
     format="%(asctime)s %(levelname)-8s %(message)s",
     level=logging.INFO,
@@ -22,6 +24,23 @@ logger = logging.getLogger()
 
 DEFAULT_TOLERANCE = 0.0005
 DEFAULT_READ_LOGS_TIMEOUT = 300
+
+SERVER_STARTUP_MESSAGES = [
+    # printed by fedprox, apfl, basic_example, fedbn, fedper, fedrep, and ditto, FENDA, fl_plus_local_ft & moon
+    # Update this is no longer in output, examples are actually triggered by the [ROUND 1] startup message
+    "FL starting",
+    # printed by scaffold
+    "Using Warm Start Strategy. Waiting for clients to be available for polling",
+    # printed by client_level_dp, client_level_dp_weighted, instance_level_dp and dp_scaffold
+    "Polling Clients for sample counts",
+    # printed by federated_eval
+    "Federated Evaluation Starting",
+    "[ROUND 1]",
+    # As far as I can tell this is printed by most servers that inherit from FlServer
+    "Flower ECE: gRPC server running ",
+    "gRPC server running",
+    "server running",
+]
 
 
 # Custom Errors
@@ -38,7 +57,8 @@ class SmokeTestTimeoutError(Exception):
 
 
 def postprocess_logs(logs: str) -> str:
-    """Postprocess logs to remove spurious Errors.
+    """
+    Postprocess logs to remove spurious Errors.
 
     This function removes a spurious 'error' that is sometimes thrown when
     running smoke tests on certain machines from the tcp_posix.cc library.
@@ -48,13 +68,72 @@ def postprocess_logs(logs: str) -> str:
     return re.sub(r"E.*recvmsg encountered uncommon error: Message too long\n", "\n", logs)
 
 
+def contains_actual_error(logs: str) -> bool:
+    """
+    Check if logs contain actual errors (exceptions, tracebacks) rather than just warnings.
+
+    This function looks for patterns that indicate real errors such as Python tracebacks,
+    exception messages, or gRPC errors, while ignoring deprecation warnings and other
+    informational messages that happen to contain the word "error".
+
+    Args:
+        logs: The log output to check
+
+    Returns:
+        True if actual errors are found, False otherwise
+    """
+    # Check for Python exceptions and tracebacks
+    if re.search(r"Traceback \(most recent call last\)", logs):
+        return True
+
+    # Check for common Python exception patterns (Error at end of line with context)
+    # This matches lines like "ValueError: invalid literal" or "RuntimeError: connection failed"
+    if re.search(r"^[A-Z]\w*Error:\s+\S", logs, re.MULTILINE):
+        return True
+
+    # Check for gRPC/network errors that indicate actual failures
+    if re.search(r"(grpc\._channel\._InactiveRpcError|StatusCode\.[A-Z_]+)", logs):
+        return True
+
+    # Check for explicit ERROR log level messages (but not in DeprecationWarning)
+    return bool(re.search(r"^ERROR:", logs, re.MULTILINE))
+
+
 def graceful_shutdown(processes: list[asyncio.subprocess.Process]) -> None:
     """Graceful shutdown of subprocesses."""
     for p in processes:
-        try:
+        with contextlib.suppress(ProcessLookupError):
             p.terminate()
-        except ProcessLookupError:
-            pass
+
+
+async def start_server_process_and_wait_for_stabilization(server_process: asyncio.subprocess.Process) -> str:
+    full_server_output = ""
+
+    output_found = False
+    while not output_found:
+        try:
+            if not (server_process.stdout is not None):
+                raise SmokeTestExecutionError("Server's process stdout is None")
+            server_output_in_bytes = await asyncio.wait_for(server_process.stdout.readline(), 20)
+            server_output = server_output_in_bytes.decode()
+            logger.info(f"Server output: {server_output}")
+            full_server_output += server_output
+        except asyncio.TimeoutError:
+            logger.error("Timeout waiting for server startup messages")
+            break
+
+        return_code = server_process.returncode
+        if return_code is not None and return_code != 0:
+            raise SmokeTestAssertError(f"[ASSERT ERROR] Server exited with code {return_code}.")
+
+        if any(startup_message in server_output for startup_message in SERVER_STARTUP_MESSAGES):
+            output_found = True
+
+    if not output_found:
+        raise SmokeTestAssertError("[ASSERT_ERROR] Startup log message not found in server output.")
+
+    logger.info("Server started")
+    return full_server_output
 
 
 async def run_smoke_test(
@@ -64,6 +143,7 @@ async def run_smoke_test(
     dataset_path: str,
     checkpoint_path: str | None = None,
     assert_evaluation_logs: bool | None = False,
+    additional_client_args: dict[str, Any] | None = None,
     # The param below exists to work around an issue with some clients
     # not printing the "Current FL Round" log message reliably
     skip_assert_client_fl_rounds: bool | None = False,
@@ -74,7 +154,8 @@ async def run_smoke_test(
     tolerance: float = DEFAULT_TOLERANCE,
     read_logs_timeout: int = DEFAULT_READ_LOGS_TIMEOUT,
 ) -> tuple[list[str], list[str]]:
-    """Runs a smoke test for a given server, client, and dataset configuration.
+    """
+    Runs a smoke test for a given server, client, and dataset configuration.
 
     Uses asyncio to kick off one server instance defined by the `server_python_path` module and N client instances
     defined by the `client_python_path` module (N is defined by the `n_clients` attribute in the config). Waits for the
@@ -113,7 +194,7 @@ async def run_smoke_test(
                 client_python_path="examples.federated_eval_example.client",
                 config_path="tests/smoke_tests/federated_eval_config.yaml",
                 dataset_path="examples/datasets/cifar_data/",
-                checkpoint_path="examples/assets/fed_eval_example/best_checkpoint_fczjmljm.pkl",
+                checkpoint_path="examples/assets/fed_eval_example/best_checkpoint_global.pkl",
                 assert_evaluation_logs=True,
                 seed=42,
                 server_metrics={
@@ -141,32 +222,53 @@ async def run_smoke_test(
         loop.close()
 
     Args:
-        server_python_path (str): the path for the executable server module
-        client_python_path (str): the path for the executable client module
-        config_path (str): the path for the config yaml file. The following attributes are required
-            by this function:
-            `n_clients`: the number of clients to be started
-            `n_server_rounds`:  the number of rounds to be ran by the server
-            `batch_size`: the size of the batch, to be used by the dataset preloader
-        dataset_path (str): the path of the dataset. Depending on which dataset is being used, it will ty to preload it
+        server_python_path (str): The path for the executable server module.
+        client_python_path (str): The path for the executable client module.
+        config_path (str): The path for the config yaml file. The following attributes are required by this function:
+
+            - `n_clients`: the number of clients to be started
+            - `n_server_rounds`:  the number of rounds to be ran by the server
+            - `batch_size`: the size of the batch, to be used by the dataset preloader
+
+        partial_config_path (str): The path for the partial config yaml file. Used to pass to server and client to
+            partially execute an FL run to validate checkpointing. The following attributes are required by this
+            function and should be the same as those at config_path except n_server_rounds which should be 1:
+
+            - `n_clients`: the number of clients to be started
+            - `n_server_rounds`:  the number of rounds to be ran by the server
+            - `batch_size`: the size of the batch, to be used by the dataset preloader
+
+        dataset_path (str): The path of the dataset. Depending on which dataset is being used, it will ty to preload it
             to avoid problems when running on different runtimes.
-        checkpoint_path (str | None): Optional, default None. If set, it will send that path as a checkpoint model
-            to the client.
-        assert_evaluation_logs (bool | None): Optional, default `False`. Set this to `True` if testing an
-            evaluation model, which produces different log outputs.
-        skip_assert_client_fl_rounds (str | None): Optional, default `False`. If set to `True`, will skip the
-            assertion of the "Current FL Round" message on the clients' logs. This is necessary because some clients
-            (namely client_level_dp, client_level_dp_weighted, instance_level_dp) do not reliably print that message.
-        seed (int | None): The random seed to be passed in to both the client and the server.
-        server_metrics (dict[str, Any] | None): A dictionary of metrics to be checked against the metrics file
-            saved by the server. Should be in the same format as fl4health.reporting.metrics.MetricsReporter.
-            Default is None.
-        client_metrics (dict[str, Any] | None): A dictionary of metrics to be checked against the metrics file
-            saved by the clients. Should be in the same format as fl4health.reporting.metrics.MetricsReporter.
-            Default is None.
+        checkpoint_path (str | None, optional): If set, it will send that path as a model checkpoint path
+            to the client. Defaults to None.
+        assert_evaluation_logs (bool | None, optional): Set this to `True` if testing an evaluation model, which
+            produces different log outputs. Defaults to False.
+        additional_client_args (dict[str, Any] | None): Additional command line arguments for client command. Defaults
+            to None.
+        skip_assert_client_fl_rounds (bool | None, optional): If set to `True`, will skip the assertion of the
+            "Current FL Round" message on the clients' logs. This is necessary because some clients (namely
+            ``client_level_dp``, ``client_level_dp_weighted``, ``instance_level_dp``) do not reliably print that
+            message. Defaults to False.
+        seed (int | None, optional): The random seed to be passed in to both the client and the server.
+            Defaults to None.
+        server_metrics (dict[str, Any] | None, optional): A dictionary of metrics to be checked against the metrics
+            file saved by the server. Should be in the same format as ``fl4health.reporting.metrics.MetricsReporter``.
+            Defaults to None.
+        client_metrics (dict[str, Any] | None, optional): A dictionary of metrics to be checked against the metrics
+            file saved by the clients. Should be in the same format as ``fl4health.reporting.metrics.MetricsReporter.``
+            Defaults to None.
+        tolerance (float, optional): Tolerance associated with natural metrics fluctuations. Defaults to
+            DEFAULT_TOLERANCE.
+        read_logs_timeout (int, optional):Timeout in seconds associated with reading the logs of the clients and
+            servers. Defaults to DEFAULT_READ_LOGS_TIMEOUT
+
+    Raises:
+        SmokeTestAssertError: Various assertions are raised when metrics do not match or the clients/server processes
+            do not finish correctly
 
     Returns:
-        (server_errors, client_errors): (list[str], list[str]): list of errors from server and client processes,
+        (tuple[list[str], list[str]]): (server_errors, client_errors) list of errors from server and client processes,
             respectively.
     """
     try:
@@ -196,55 +298,9 @@ async def run_smoke_test(
             stderr=asyncio.subprocess.STDOUT,
         )
 
-        # reads lines from the server output in search of the startup log message
-        # times out after 20s of inactivity if it doesn't find the log message
-        full_server_output = ""
-        startup_messages = [
-            # printed by fedprox, apfl, basic_example, fedbn, fedper, fedrep, and ditto, FENDA, fl_plus_local_ft & moon
-            # Update this is no longer in output, examples are actually triggered by the [ROUND 1] startup message
-            "FL starting",
-            # printed by scaffold
-            "Using Warm Start Strategy. Waiting for clients to be available for polling",
-            # printed by client_level_dp, client_level_dp_weighted, instance_level_dp and dp_scaffold
-            "Polling Clients for sample counts",
-            # printed by federated_eval
-            "Federated Evaluation Starting",
-            "[ROUND 1]",
-            # As far as I can tell this is printed by most servers that inherit from FlServer
-            "Flower ECE: gRPC server running ",
-            "gRPC server running",
-            "server running",
-        ]
-
-        output_found = False
-        while not output_found:
-            try:
-                if not (server_process.stdout is not None):
-                    raise SmokeTestExecutionError("Server's process stdout is None")
-                server_output_in_bytes = await asyncio.wait_for(server_process.stdout.readline(), 20)
-                server_output = server_output_in_bytes.decode()
-                logger.debug(f"Server output: {server_output}")
-                full_server_output += server_output
-            except asyncio.TimeoutError:
-                logger.error("Timeout waiting for server startup messages")
-                break
-
-            return_code = server_process.returncode
-            if not (return_code is None or (return_code is not None and return_code == 0)):
-                msg = f"Full output:\n{full_server_output}\n" f"[ASSERT ERROR] Server exited with code {return_code}."
-                raise SmokeTestAssertError(msg)
-
-            if any(startup_message in server_output for startup_message in startup_messages):
-                output_found = True
-
-        if not output_found:
-            msg = (
-                f"Full output:\n{full_server_output}\n"
-                f"[ASSERT_ERROR] Startup log message not found in server output."
-            )
-            raise SmokeTestAssertError(msg)
-
-        logger.info("Server started")
+        # Reads lines from the server output in search of the startup log message. Times out after 20s of inactivity
+        # if it doesn't find the log message
+        _ = await start_server_process_and_wait_for_stabilization(server_process)
 
         # Start n number of clients and capture their process objects
         client_tasks = []
@@ -256,6 +312,9 @@ async def run_smoke_test(
                 client_args.extend(["--checkpoint_path", checkpoint_path])
             if seed is not None:
                 client_args.extend(["--seed", str(seed)])
+            if additional_client_args:
+                for k, v in additional_client_args.items():
+                    client_args.extend([k, str(v)])
 
             task = asyncio.create_task(
                 asyncio.create_subprocess_exec(
@@ -287,33 +346,24 @@ async def run_smoke_test(
 
         logger.info("Server has finished execution")
 
-        # server assertions
-        if not ("error" not in full_server_output.lower()):
-            msg = f"Full output:\n{full_server_output}\n" "[ASSERT ERROR] Error message found for server."
-            raise SmokeTestAssertError(msg)
+        # Server assertions
+        if contains_actual_error(full_server_output):
+            raise SmokeTestAssertError("[ASSERT ERROR] Error message found for server.")
 
         if assert_evaluation_logs:
-            if not (
-                f"Federated Evaluation received {config['n_clients']} results and 0 failures" in full_server_output
-            ):
-                msg = (
-                    f"Full output:\n{full_server_output}\n"
-                    "[ASSERT ERROR] Last FL round message not found for server."
-                )
-                raise SmokeTestAssertError(msg)
+            if f"Federated Evaluation received {config['n_clients']} results and 0 failures" not in full_server_output:
+                raise SmokeTestAssertError("[ASSERT ERROR] Last FL round message not found for server.")
 
-            if not ("Federated Evaluation Finished" in full_server_output):
-                msg = (
-                    f"Full output:\n{full_server_output}\n"
+            if "Federated Evaluation Finished" not in full_server_output:
+                raise SmokeTestAssertError(
                     "[ASSERT ERROR] Federated Evaluation Finished message not found for server."
                 )
-                raise SmokeTestAssertError(msg)
-
+            if not (all(message in full_server_output for message in ["History (metrics, distributed, evaluate):"])):
+                raise SmokeTestAssertError("[ASSERT ERROR] Metrics message not found for server.")
         else:
-            if not ("[SUMMARY]" in full_server_output):
-                msg = f"Full output:\n{full_server_output}\n" "[ASSERT ERROR] [SUMMARY] message not found for server."
-                raise SmokeTestAssertError(msg)
-        if not assert_evaluation_logs:
+            if "[SUMMARY]" not in full_server_output:
+                raise SmokeTestAssertError("[ASSERT ERROR] [SUMMARY] message not found for server.")
+
             if not (
                 all(
                     message in full_server_output
@@ -323,49 +373,31 @@ async def run_smoke_test(
                     ]
                 )
             ):
-                msg = f"Full output:\n{full_server_output}\n[ASSERT ERROR] Metrics message not found for server."
-                raise SmokeTestAssertError(msg)
-
-        else:
-            if not (all(message in full_server_output for message in ["History (metrics, distributed, evaluate):"])):
-                msg = f"Full output:\n{full_server_output}\n[ASSERT ERROR] Metrics message not found for server."
-                raise SmokeTestAssertError(msg)
+                raise SmokeTestAssertError("[ASSERT ERROR] Metrics message not found for server.")
 
         server_errors = _assert_metrics(MetricType.SERVER, server_metrics, tolerance)
 
-        # client assertions
+        # Client assertions
         client_errors = []
-        for i, full_client_output in enumerate(full_client_outputs):
-            full_client_output = postprocess_logs(full_client_output)
-            if not ("error" not in full_client_output.lower()):
-                msg = (
-                    f"Full client output:\n{full_client_output}\n"
-                    f"[ASSERT ERROR] Error message found for client {i}."
-                )
-                raise SmokeTestAssertError(msg)
+        for i, raw_full_client_output in enumerate(full_client_outputs):
+            full_client_output = postprocess_logs(raw_full_client_output)
 
-            if not ("Disconnect and shut down" in full_client_output):
-                msg = (
-                    f"Full client output:\n{full_client_output}\n"
-                    f"[ASSERT ERROR] Shutdown message not found for client {i}."
-                )
-                raise SmokeTestAssertError(msg)
+            if contains_actual_error(full_client_output):
+                raise SmokeTestAssertError(f"[ASSERT ERROR] Error message found for client {i}.")
+
+            if "Disconnect and shut down" not in full_client_output:
+                raise SmokeTestAssertError(f"[ASSERT ERROR] Shutdown message not found for client {i}.")
 
             if assert_evaluation_logs:
-                if not ("Client Evaluation Local Model Metrics" in full_client_output):
-                    msg = (
-                        f"Full client output:\n{full_client_output}\n"
+                if "Client Evaluation Local Model Metrics" not in full_client_output:
+                    raise SmokeTestAssertError(
                         f"[ASSERT ERROR] 'Client Evaluation Local Model Metrics' message not found for client {i}."
                     )
-                    raise SmokeTestAssertError(msg)
-
-            elif not skip_assert_client_fl_rounds:
-                if not (f"Current FL Round: {config['n_server_rounds']}" in full_client_output):
-                    msg = (
-                        f"Full client output:\n{full_client_output}\n"
-                        f"[ASSERT ERROR] Last FL round message not found for client {i}."
-                    )
-                    raise SmokeTestAssertError(msg)
+            elif (
+                not skip_assert_client_fl_rounds
+                and f"Current FL Round: {config['n_server_rounds']}" not in full_client_output
+            ):
+                raise SmokeTestAssertError(f"[ASSERT ERROR] Last FL round message not found for client {i}.")
 
             client_errors.extend(_assert_metrics(MetricType.CLIENT, client_metrics, tolerance))
 
@@ -393,35 +425,45 @@ async def run_fault_tolerance_smoke_test(
     tolerance: float = DEFAULT_TOLERANCE,
     read_logs_timeout: int = DEFAULT_READ_LOGS_TIMEOUT,
 ) -> tuple[list[str], list[str]]:
-    """Runs a smoke test for a given server, client, and dataset configuration.
+    """
+    Runs a smoke test for a given server, client, and dataset configuration.
 
     Args:
-        server_python_path (str): the path for the executable server module
-        client_python_path (str): the path for the executable client module
-        config_path (str): the path for the config yaml file. The following attributes are required
-            by this function:
-            `n_clients`: the number of clients to be started
-            `n_server_rounds`:  the number of rounds to be ran by the server
-            `batch_size`: the size of the batch, to be used by the dataset preloader
-        partial_config_path (str): the path for the partial config yaml file.
-            Used to pass to server and client to partially execute an FL run to validate checkpointing.
+        server_python_path (str): The path for the executable server module.
+        client_python_path (str): The path for the executable client module.
+        config_path (str): The path for the config yaml file. The following attributes are required by this function:
 
-            The following attributes are required
-            by this function and should be the same as those at config_path except n_server_rounds which should be 1:
-            `n_clients`: the number of clients to be started
-            `n_server_rounds`:  the number of rounds to be ran by the server
-            `batch_size`: the size of the batch, to be used by the dataset preloader
-        dataset_path (str): the path of the dataset. Depending on which dataset is being used, it will ty to preload it
+            - `n_clients`: the number of clients to be started
+            - `n_server_rounds`:  the number of rounds to be ran by the server
+            - `batch_size`: the size of the batch, to be used by the dataset preloader
+
+        partial_config_path (str): The path for the partial config yaml file. Used to pass to server and client to
+            partially execute an FL run to validate checkpointing. The following attributes are required by this
+            function and should be the same as those at config_path except n_server_rounds which should be 1:
+
+            - `n_clients`: the number of clients to be started
+            - `n_server_rounds`:  the number of rounds to be ran by the server
+            - `batch_size`: the size of the batch, to be used by the dataset preloader
+
+        dataset_path (str): The path of the dataset. Depending on which dataset is being used, it will ty to preload it
             to avoid problems when running on different runtimes.
-        intermediate_checkpoint_dir (str): Path to store intermediate checkpoints for server and client.
-        seed (int | None): The random seed to be passed in to both the client and the server.
         server_metrics (dict[str, Any]): A dictionary of metrics to be checked against the metrics file
-            saved by the server. Should be in the same format as fl4health.reporting.metrics.MetricsReporter.
+            saved by the server. Should be in the same format as ``fl4health.reporting.metrics.MetricsReporter``.
         client_metrics (dict[str, Any]): A dictionary of metrics to be checked against the metrics file
-            saved by the clients. Should be in the same format as fl4health.reporting.metrics.MetricsReporter.
+            saved by the clients. Should be in the same format as ``fl4health.reporting.metrics.MetricsReporter.``
+        seed (int | None, optional): The random seed to be passed in to both the client and the server.
+            Defaults to None.
+        intermediate_checkpoint_dir (str, optional): Path to store intermediate checkpoints for server and client.
+            Defaults to "./".
+        server_name (str, optional): Name of the server class. This is often used for naming checkpoints and other
+            artifacts. Defaults to "server".
+        tolerance (float, optional): Tolerance associated with natural metrics fluctuations. Defaults to
+            DEFAULT_TOLERANCE.
+        read_logs_timeout (int, optional): Timeout in seconds associated with reading the logs of the clients and
+            servers. Defaults to DEFAULT_READ_LOGS_TIMEOUT.
 
     Returns:
-        (server_errors, client_errors): (list[str], list[str]): list of errors from server and client processes,
+        (tuple[list[str], list[str]]): (server_errors, client_errors) list of errors from server and client processes,
             respectively.
     """
     try:
@@ -481,6 +523,10 @@ async def run_fault_tolerance_smoke_test(
             stderr=asyncio.subprocess.STDOUT,
         )
 
+        # Reads lines from the server output in search of the startup log message. Times out after 20s of inactivity
+        # if it doesn't find the log message
+        _ = await start_server_process_and_wait_for_stabilization(server_process)
+
         # Start n number of clients and capture their process objects
         client_tasks = []
         for i in range(config["n_clients"]):
@@ -520,7 +566,9 @@ async def run_fault_tolerance_smoke_test(
             stderr=asyncio.subprocess.STDOUT,
         )
 
-        logger.info("Server started")
+        # Reads lines from the server output in search of the startup log message. Times out after 20s of inactivity
+        # if it doesn't find the log message
+        _ = await start_server_process_and_wait_for_stabilization(server_process)
 
         # Start n number of clients and capture their process objects
         client_processes = []
@@ -550,8 +598,7 @@ async def run_fault_tolerance_smoke_test(
 
         # client assertions
         client_errors = []
-        for i in range(len(client_processes)):
-            client_errors.extend(_assert_metrics(MetricType.CLIENT, client_metrics, tolerance))
+        client_errors.extend(_assert_metrics(MetricType.CLIENT, client_metrics, tolerance))
 
         return server_errors, client_errors
     except Exception:
@@ -603,11 +650,11 @@ async def _wait_for_process_to_finish_and_retrieve_logs(
     process_name: str,
     timeout: int = 300,  # timeout for the whole process to complete
 ) -> str:
-
     async def get_output_from_stdout(stream_reader: asyncio.streams.StreamReader) -> tuple[str, int | None]:
-        """Reading from the stdout stream.
+        """
+        Reading from the stdout stream.
 
-        NOTE: In the initial implementation, we were invoking asyncio.wait_for()
+        **NOTE**: In the initial implementation, we were invoking asyncio.wait_for()
         with the coroutine stream_reader.readline() and with a timeout=timeout.
         Outsourcing to this function now which we wrap this whole helper fn
         with asyncio.wait_for() for improved readability and better error
@@ -618,7 +665,7 @@ async def _wait_for_process_to_finish_and_retrieve_logs(
             output_in_bytes = await stream_reader.readline()
             await asyncio.sleep(0)  # give control back to loop manager
             output = output_in_bytes.decode().replace("\\n", "\n")
-            logger.debug(f"{process_name} output: {output}")
+            logger.info(f"{process_name} output: {output}")
             full_output += output
             return_code = process.returncode
 
@@ -630,21 +677,20 @@ async def _wait_for_process_to_finish_and_retrieve_logs(
     logger.info(f"Collecting output for {process_name}...")
 
     try:
-        if not (process.stdout is not None):
+        if process.stdout is None:
             raise SmokeTestExecutionError("Process stdout is None")
         full_output, return_code = await asyncio.wait_for(get_output_from_stdout(process.stdout), timeout=timeout)
     except asyncio.exceptions.TimeoutError as e:
-        raise SmokeTestTimeoutError("Timeout for reading logs reached.") from e
+        raise SmokeTestTimeoutError(f"Timeout for reading logs of {process_name} reached.") from e
     except Exception as ex:
         logger.exception(f"Error collecting {process_name} log messages:")
         raise ex
 
     logger.info(f"Output collected for {process_name}")
 
-    # checking for clients with failure exit codes
+    # checking for processes with failure exit codes
     if not (return_code is None or (return_code is not None and return_code == 0)):
-        msg = f"Full output:\n{full_output}\n" f"[ASSERT ERROR] {process_name} exited with code {return_code}."
-        raise SmokeTestAssertError(msg)
+        raise SmokeTestAssertError(f"[ASSERT ERROR] {process_name} exited with code {return_code}.")
 
     return full_output
 
@@ -703,20 +749,23 @@ def _assert_metrics_dict(
 
         return None
 
-    for metric_key in metrics_to_assert:
+    for metric_key, metric_val in metrics_to_assert.items():
         if metric_key not in metrics_saved:
             errors.append(f"Metric '{metric_key}' not found in saved metrics.")
             continue
 
-        value_to_assert = metrics_to_assert[metric_key]
+        value_to_assert = metric_val
 
-        if isinstance(value_to_assert, dict):
-            if "target_value" not in value_to_assert and "custom_tolerance" not in value_to_assert:
-                # if it's a dictionary, call this function recursively
-                # except when the dictionary has "target_value" and "custom_tolerance", which should
-                # be treated as a regular dictionary
-                errors.extend(_assert_metrics_dict(value_to_assert, metrics_saved[metric_key], tolerance))
-                continue
+        if (
+            isinstance(value_to_assert, dict)
+            and "target_value" not in value_to_assert
+            and "custom_tolerance" not in value_to_assert
+        ):
+            # if it's a dictionary, call this function recursively
+            # except when the dictionary has "target_value" and "custom_tolerance", which should
+            # be treated as a regular dictionary
+            errors.extend(_assert_metrics_dict(value_to_assert, metrics_saved[metric_key], tolerance))
+            continue
 
         if isinstance(value_to_assert, list) and len(value_to_assert) > 0:
             # if it's a list, call an assertion for each element of the list

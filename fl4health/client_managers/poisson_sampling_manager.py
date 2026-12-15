@@ -9,8 +9,10 @@ from fl4health.client_managers.base_sampling_manager import BaseFractionSampling
 
 
 class PoissonSamplingClientManager(BaseFractionSamplingManager):
-    """Overrides the Simple Client Manager to Provide Poisson Sampling for Clients rather than
-    fixed without replacement sampling"""
+    """
+    Overrides the ``BaseFractionSamplingManager`` to provide Poisson sampling for clients rather than fixed without
+    replacement sampling.
+    """
 
     def _poisson_sample(self, sampling_probability: float, available_cids: list[str]) -> list[str]:
         poisson_trials = np.random.binomial(1, sampling_probability, len(available_cids))
@@ -23,8 +25,18 @@ class PoissonSamplingClientManager(BaseFractionSamplingManager):
         min_num_clients: int | None = None,
         criterion: Criterion | None = None,
     ) -> list[ClientProxy]:
-        """Poisson Sampling of Flower ClientProxy instances with a probability determine by sample_fraction."""
+        """
+        Poisson Sampling of Flower ClientProxy instances with a probability determine by sample_fraction.
 
+        Args:
+            sample_fraction (float): Fraction, which sets the Poisson sampling probability
+            min_num_clients (int | None, optional): minimum number of clients to be selected (overrides sampling to
+                some extent). Defaults to None.
+            criterion (Criterion | None, optional): Criterion to sample clients based on. Defaults to None.
+
+        Returns:
+            (list[ClientProxy]): List of selected ClientProxy objects represented the clients selected by the process.
+        """
         available_cids = self.wait_and_filter(min_num_clients, criterion)
         n_available_cids = len(available_cids)
         expected_clients_selected = sample_fraction * n_available_cids

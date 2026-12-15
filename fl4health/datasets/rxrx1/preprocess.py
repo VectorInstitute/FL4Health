@@ -1,6 +1,7 @@
 import argparse
 import os
 import pickle
+from collections.abc import Hashable
 from pathlib import Path
 from typing import Any
 
@@ -12,11 +13,11 @@ from torchvision.transforms import ToTensor
 
 def filter_and_save_data(metadata: pd.DataFrame, top_sirna_ids: list[int], cell_type: str, output_path: Path) -> None:
     """
-    Filters data for the given cell type and frequency of their sirna_id and saves it to a CSV file.
+    Filters data for the given cell type and frequency of their ``sirna_id`` and saves it to a CSV file.
 
     Args:
         metadata (pd.DataFrame): Metadata containing information about all images.
-        top_sirna_ids (list[int]): Top sirna_id values to filter by.
+        top_sirna_ids (list[int]): Top ``sirna_id`` values to filter by.
         cell_type (str): Cell type to filter by.
         output_path (Path): Path to save the filtered metadata.
     """
@@ -24,7 +25,7 @@ def filter_and_save_data(metadata: pd.DataFrame, top_sirna_ids: list[int], cell_
     filtered_metadata.to_csv(output_path, index=False)
 
 
-def load_image(row: dict[str, Any], root: Path) -> torch.Tensor:
+def load_image(row: dict[Hashable, Any], root: Path) -> torch.Tensor:
     """
     Load an image tensor for a given row of metadata.
 
@@ -33,7 +34,7 @@ def load_image(row: dict[str, Any], root: Path) -> torch.Tensor:
         root (Path): Root directory containing the image files.
 
     Returns:
-        torch.Tensor: The loaded image tensor.
+        (torch.Tensor): The loaded image tensor.
     """
     experiment = row["experiment"]
     plate = row["plate"]
@@ -63,11 +64,11 @@ def process_data(metadata: pd.DataFrame, input_dir: Path, output_dir: Path, clie
         input_dir (Path): Input directory containing the image files.
         output_dir (Path): Output directory containing the image files.
         client_num (int): Client number to load data for.
-        type_data (str): 'train' or 'test' to specify dataset type.
+        type_data (str): "train" or "test" to specify dataset type.
     """
     for i, row in metadata.iterrows():
         image_tensor = load_image(row.to_dict(), Path(input_dir))
-        save_to_pkl(image_tensor, os.path.join(output_dir, f"{type_data}_data_{client_num+1}", f"image_{i}.pkl"))
+        save_to_pkl(image_tensor, os.path.join(output_dir, f"{type_data}_data_{client_num + 1}", f"image_{i}.pkl"))
 
 
 def save_to_pkl(data: torch.Tensor, output_path: str) -> None:
@@ -95,7 +96,7 @@ def main(dataset_dir: Path) -> None:
 
     # Define cell types to distribute data based on them for each client
     cell_types = ["RPE", "HUVEC", "HEPG2", "U2OS"]
-    output_files = [os.path.join(output_dir, f"meta_data_{i+1}.csv") for i in range(len(cell_types))]
+    output_files = [os.path.join(output_dir, f"meta_data_{i + 1}.csv") for i in range(len(cell_types))]
 
     # Filter and save data for each client
     for cell_type, output_path in zip(cell_types, output_files):

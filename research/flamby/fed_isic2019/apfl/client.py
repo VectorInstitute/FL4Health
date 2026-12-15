@@ -6,10 +6,10 @@ from pathlib import Path
 
 import flwr as fl
 import torch
-import torch.nn as nn
 from flamby.datasets.fed_isic2019 import BATCH_SIZE, LR, NUM_CLIENTS, BaselineLoss
 from flwr.common.logger import log
 from flwr.common.typing import Config
+from torch import nn
 from torch.nn.modules.loss import _Loss
 from torch.optim import Optimizer
 from torch.utils.data import DataLoader
@@ -17,10 +17,11 @@ from torch.utils.data import DataLoader
 from fl4health.checkpointing.checkpointer import BestLossTorchModuleCheckpointer
 from fl4health.checkpointing.client_module import ClientCheckpointAndStateModule
 from fl4health.clients.apfl_client import ApflClient
+from fl4health.metrics import BalancedAccuracy
+from fl4health.metrics.base_metrics import Metric
 from fl4health.model_bases.apfl_base import ApflModule
 from fl4health.reporting.base_reporter import BaseReporter
 from fl4health.utils.losses import LossMeterType
-from fl4health.utils.metrics import BalancedAccuracy, Metric
 from research.flamby.fed_isic2019.apfl.apfl_model import ApflEfficientNet
 from research.flamby.flamby_data_utils import construct_fedisic_train_val_datasets
 

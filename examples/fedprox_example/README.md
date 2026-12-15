@@ -12,7 +12,7 @@ The server has some custom metrics aggregation and uses FedProx as its server-si
 
 ### Weights and Biases Reporting
 
-This example is also capable of logging results to your Weights and Biases account by setting `enabled` to `True` in the `config.yaml` under the `reporting_config` section. You'll also need to set the `entity` value to your Weights and Biases entity. Once those two things are set, you should be able to run the example and log the results to W and B directly.
+This example is also capable of logging results to your Weights and Biases account by including the correct components under the `reporting_config` section in the `config.yaml`. You'll also need to set the `entity` value to your Weights and Biases entity. Once those two things are set, you should be able to run the example and log the results to W and B directly.
 
 ### Running the Example
 
@@ -21,7 +21,7 @@ In order to run the example, first ensure you have [installed the dependencies i
 ## Starting Server
 
 The next step is to start the server by running
-```
+```bash
 python -m examples.fedprox_example.server --config_path /path/to/config.yaml
 ```
 from the FL4Health directory. The following arguments must be present in the specified config file:
@@ -34,7 +34,7 @@ from the FL4Health directory. The following arguments must be present in the spe
 
 Once the server has started and logged "FL starting," the next step, in separate terminals, is to start the three
 clients. This is done by simply running (remembering to activate your environment)
-```
+```bash
 python -m examples.fedprox_example.client --dataset_path /path/to/data
 ```
 **NOTE**: The argument `dataset_path` has two functions, depending on whether the dataset exists locally or not. If

@@ -8,11 +8,11 @@ from flwr.common.logger import log
 from fl4health.checkpointing.client_module import ClientCheckpointAndStateModule
 from fl4health.clients.basic_client import BasicClient, Config
 from fl4health.losses.contrastive_loss import MoonContrastiveLoss
+from fl4health.metrics.base_metrics import Metric
 from fl4health.model_bases.sequential_split_models import SequentiallySplitModel
 from fl4health.reporting.base_reporter import BaseReporter
 from fl4health.utils.client import clone_and_freeze_model
 from fl4health.utils.losses import EvaluationLosses, LossMeterType, TrainingLosses
-from fl4health.utils.metrics import Metric
 from fl4health.utils.typing import TorchFeatureType, TorchInputType, TorchPredType, TorchTargetType
 
 
@@ -37,12 +37,12 @@ class MoonClient(BasicClient):
         loss to constrain the local training of individual parties in the non-IID setting.
 
         Args:
-            data_path (Path): path to the data to be used to load the data for client-side training
-            metrics (Sequence[Metric]): Metrics to be computed based on the labels and predictions of the client model
-            device (torch.device): Device indicator for where to send the model, batches, labels etc. Often 'cpu' or
-                'cuda'
+            data_path (Path): path to the data to be used to load the data for client-side training.
+            metrics (Sequence[Metric]): Metrics to be computed based on the labels and predictions of the client model.
+            device (torch.device): Device indicator for where to send the model, batches, labels etc. Often "cpu" or
+                "cuda".
             loss_meter_type (LossMeterType, optional): Type of meter used to track and compute the losses over
-                each batch. Defaults to LossMeterType.AVERAGE.
+                each batch. Defaults to ``LossMeterType.AVERAGE``.
             checkpoint_and_state_module (ClientCheckpointAndStateModule | None, optional): A module meant to handle
                 both checkpointing and state saving. The module, and its underlying model and state checkpointing
                 components will determine when and how to do checkpointing during client-side training.
@@ -50,7 +50,7 @@ class MoonClient(BasicClient):
             reporters (Sequence[BaseReporter] | None, optional): A sequence of FL4Health reporters which the client
                 should send data to. Defaults to None.
             progress_bar (bool, optional): Whether or not to display a progress bar during client training and
-                validation. Uses tqdm. Defaults to False
+                validation. Uses ``tqdm``. Defaults to False
             client_name (str | None, optional): An optional client name that uniquely identifies a client.
                 If not passed, a hash is randomly generated. Client state will use this as part of its state file
                 name. Defaults to None.
@@ -85,19 +85,19 @@ class MoonClient(BasicClient):
     def predict(self, input: TorchInputType) -> tuple[TorchPredType, TorchFeatureType]:
         """
         Computes the prediction(s) and features of the model(s) given the input. This function also produces the
-        necessary features from the global_model (aggregated model from server) and old_models (previous client-side
-        optimized models) in order to be able to compute the appropriate contrastive loss.
+        necessary features from the ``global_model`` (aggregated model from server) and ``old_models`` (previous
+        client-side optimized models) in order to be able to compute the appropriate contrastive loss.
 
         Args:
-            input (TorchInputType): Inputs to be fed into the model. TorchInputType is simply an alias
-            for the union of torch.Tensor and dict[str, torch.Tensor]. Here, the MOON models require input to
-            simply be of type torch.Tensor
+            input (TorchInputType): Inputs to be fed into the model. ``TorchInputType`` is simply an alias
+                for the union of ``torch.Tensor`` and ``dict[str, torch.Tensor]``. Here, the MOON models require
+                input to simply be of type ``torch.Tensor``
 
         Returns:
-            tuple[dict[str, torch.Tensor], dict[str, torch.Tensor]]: A tuple in which the first element
-            contains predictions indexed by name and the second element contains intermediate activations
-            index by name. Specifically the features of the model, features of the global model and features of
-            the old model are returned. All predictions included in dictionary will be used to compute metrics.
+            (tuple[dict[str, torch.Tensor], dict[str, torch.Tensor]]): A tuple in which the first element
+                contains predictions indexed by name and the second element contains intermediate activations
+                index by name. Specifically the features of the model, features of the global model and features of
+                the old model are returned. All predictions included in dictionary will be used to compute metrics.
         """
         assert isinstance(input, torch.Tensor)
         preds, features = self.model(input)
@@ -120,7 +120,7 @@ class MoonClient(BasicClient):
     def update_after_train(self, local_steps: int, loss_dict: dict[str, float], config: Config) -> None:
         """
         This function is called immediately after client-side training has completed. This function saves the final
-        trained model to the list of old models to be used in subsequent server rounds
+        trained model to the list of old models to be used in subsequent server rounds.
 
         Args:
             local_steps (int): Number of local steps performed during training
@@ -142,7 +142,7 @@ class MoonClient(BasicClient):
         """
         This function is called before training, immediately after injecting the aggregated server weights into the
         client model. We clone and free the current model to preserve the aggregated server weights state (i.e. the
-        initial model before training starts.)
+        initial model before training starts).
 
         Args:
             current_server_round (int): Current federated training round being executed.
@@ -164,16 +164,16 @@ class MoonClient(BasicClient):
         the loss, (unweighted) contrastive loss, and total loss.
 
         Args:
-            preds (dict[str, torch.Tensor]): Prediction(s) of the model(s) indexed by name.
-            features (dict[str, torch.Tensor]): Feature(s) of the model(s) indexed by name.
-            target (torch.Tensor): Ground truth data to evaluate predictions against.
+            preds (TorchPredType): Prediction(s) of the model(s) indexed by name.
+            features (TorchFeatureType): Feature(s) of the model(s) indexed by name.
+            target (TorchTargetType): Ground truth data to evaluate predictions against.
 
         Returns:
-            tuple[torch.Tensor, dict[str, torch.Tensor]]; A tuple with:
-                - The tensor for the total loss
-                - A dictionary with `loss`, `contrastive_loss` and `total_loss` keys and their calculated values.
-        """
+            (tuple[torch.Tensor, dict[str, torch.Tensor]]): A tuple with:
 
+                - The tensor for the total loss
+                - A dictionary with ``loss``, ``contrastive_loss`` and ``total_loss`` keys and their calculated values.
+        """
         loss = self.criterion(preds["prediction"], target)
         total_loss = loss.clone()
         additional_losses = {
@@ -202,14 +202,14 @@ class MoonClient(BasicClient):
         base loss plus a model contrastive loss.
 
         Args:
-            preds (dict[str, torch.Tensor]): Prediction(s) of the model(s) indexed by name.
+            preds (TorchPredType): Prediction(s) of the model(s) indexed by name.
                 All predictions included in dictionary will be used to compute metrics.
-            features: (dict[str, torch.Tensor]): Feature(s) of the model(s) indexed by name.
-            target: (torch.Tensor): Ground truth data to evaluate predictions against.
+            features (dict[str, torch.Tensor]): Feature(s) of the model(s) indexed by name.
+            target (torch.Tensor): Ground truth data to evaluate predictions against.
 
         Returns:
-            TrainingLosses: an instance of TrainingLosses containing backward loss and additional losses
-            indexed by name.
+            (TrainingLosses): An instance of ``TrainingLosses`` containing backward loss and additional losses
+                indexed by name.
         """
         # Check that the model is in training mode
         assert self.model.training
@@ -234,14 +234,14 @@ class MoonClient(BasicClient):
         base loss plus a model contrastive loss.
 
         Args:
-            preds (dict[str, torch.Tensor]): Prediction(s) of the model(s) indexed by name.
+            preds (TorchPredType): Prediction(s) of the model(s) indexed by name.
                 All predictions included in dictionary will be used to compute metrics.
-            features: (dict[str, torch.Tensor]): Feature(s) of the model(s) indexed by name.
-            target: (torch.Tensor): Ground truth data to evaluate predictions against.
+            features (dict[str, torch.Tensor]): Feature(s) of the model(s) indexed by name.
+            target (torch.Tensor): Ground truth data to evaluate predictions against.
 
         Returns:
-            EvaluationLosses: an instance of EvaluationLosses containing checkpoint loss and
-                additional losses indexed by name.
+            (EvaluationLosses): An instance of ``EvaluationLosses`` containing checkpoint loss and additional losses
+                indexed by name.
         """
         # Check that the model is in evaluation mode
         assert not self.model.training

@@ -9,18 +9,14 @@ from flwr.server.client_manager import SimpleClientManager
 from flwr.server.strategy import FedAvg
 
 from examples.models.cnn_model import Net
-from examples.utils.functions import make_dict_with_epochs_or_steps
-from fl4health.checkpointing.checkpointer import (
-    BestLossTorchModuleCheckpointer,
-    LatestTorchModuleCheckpointer,
-    PerRoundStateCheckpointer,
-)
+from fl4health.checkpointing.checkpointer import BestLossTorchModuleCheckpointer, LatestTorchModuleCheckpointer
 from fl4health.checkpointing.server_module import BaseServerCheckpointAndStateModule
+from fl4health.checkpointing.state_checkpointer import ServerStateCheckpointer
+from fl4health.metrics.metric_aggregation import evaluate_metrics_aggregation_fn, fit_metrics_aggregation_fn
 from fl4health.parameter_exchange.full_exchanger import FullParameterExchanger
 from fl4health.reporting import JsonReporter
 from fl4health.servers.base_server import FlServer
-from fl4health.utils.config import load_config
-from fl4health.utils.metric_aggregation import evaluate_metrics_aggregation_fn, fit_metrics_aggregation_fn
+from fl4health.utils.config import load_config, make_dict_with_epochs_or_steps
 from fl4health.utils.parameter_extraction import get_all_model_parameters
 from fl4health.utils.random import set_all_random_seeds
 
@@ -55,7 +51,7 @@ def main(config: dict[str, Any], intermediate_server_state_dir: str, server_name
         BestLossTorchModuleCheckpointer(config["checkpoint_path"], "best_model.pkl"),
         LatestTorchModuleCheckpointer(config["checkpoint_path"], "latest_model.pkl"),
     ]
-    state_checkpointer = PerRoundStateCheckpointer(Path(intermediate_server_state_dir))
+    state_checkpointer = ServerStateCheckpointer(Path(intermediate_server_state_dir))
     checkpoint_and_state_module = BaseServerCheckpointAndStateModule(
         model=model,
         parameter_exchanger=parameter_exchanger,

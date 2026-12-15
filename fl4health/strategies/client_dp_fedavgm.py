@@ -62,11 +62,13 @@ class ClientLevelDPFedAvgM(BasicFedAvg):
         """
         This strategy implements the Federated Learning with client-level DP approach discussed in
         Differentially Private Learning with Adaptive Clipping. This function provides a noised version of unweighted
-        FedAvgM.
-        NOTE: It assumes that the models are packaging clipping bits along with the model parameters. If adaptive
-        clipping is false, these bits will simply be 0.
+        ``FedAvgM``.
 
         Paper: https://arxiv.org/abs/1905.03871
+
+        **NOTE**: It assumes that the models are packaging clipping bits along with the model parameters. If adaptive
+        clipping is false, these bits will simply be 0.
+
         If enabled, it performs adaptive clipping rather than fixed threshold clipping.
 
         Args:
@@ -76,14 +78,13 @@ class ClientLevelDPFedAvgM(BasicFedAvg):
                 Defaults to 2.
             evaluate_fn (Callable[[int, NDArrays, dict[str, Scalar]], tuple[float, dict[str, Scalar]] | None] | None):
                 Optional function used for central server-side evaluation. Defaults to None.
-            on_fit_config_fn (Callable[[int], dict[str, Scalar]] | None, optional):
-                Function used to configure training by providing a configuration dictionary. Defaults to None.
+            on_fit_config_fn (Callable[[int], dict[str, Scalar]] | None, optional): Function used to configure
+                training by providing a configuration dictionary. Defaults to None.
             on_evaluate_config_fn (Callable[[int], dict[str, Scalar]] | None, optional):
-                Function used to configure client-side validation by providing a Config dictionary.
-               Defaults to None.
+                Function used to configure client-side validation by providing a ``Config`` dictionary.
+                Defaults to None.
             accept_failures (bool, optional): Whether or not accept rounds containing failures. Defaults to True.
-            initial_parameters (Parameters | None, optional): Initial global model parameters. This strategy assumes
-                that the initial parameters is not None. So they need to be set in spite of the optional tag.
+            initial_parameters (Parameters | None, optional): Initial global model parameters.
             fit_metrics_aggregation_fn (MetricsAggregationFn | None, optional): Metrics aggregation function.
                 Defaults to None.
             evaluate_metrics_aggregation_fn (MetricsAggregationFn | None, optional): Metrics aggregation function.
@@ -93,7 +94,7 @@ class ClientLevelDPFedAvgM(BasicFedAvg):
             weighted_eval_losses (bool, optional): Determines whether losses during evaluation are linearly weighted
                 averages or a uniform average. FedAvg default is weighted average of the losses by client dataset
                 counts. Defaults to True.
-            per_client_example_cap (float | None, optional): The maximum number samples per client. hat{w} in
+            per_client_example_cap (float | None, optional): The maximum number samples per client. \\(\\hat{w}\\) in
                 https://arxiv.org/pdf/1710.06963.pdf. Defaults to None.
             adaptive_clipping (bool, optional): If enabled, the model expects the last entry of the parameter list to
                 be a binary value indicating whether or not the batch gradient was clipped. Defaults to False.
@@ -101,22 +102,26 @@ class ClientLevelDPFedAvgM(BasicFedAvg):
             clipping_learning_rate (float, optional): Learning rate for the clipping bound. Only used if adaptive
                 clipping is turned on. Defaults to 1.0.
             clipping_quantile (float, optional): Quantile we are trying to estimate in adaptive clipping.
-                i.e. P(||g|| < C_t) \approx clipping_quantile. Only used if adaptive clipping is turned on.
-                Defaults to 0.5.
+                i.e. \\(P(\\Vert g \\Vert < C_t) \\approx\\) ``clipping_quantile``. Only used if adaptive clipping
+                is turned on. Defaults to 0.5.
             initial_clipping_bound (float, optional):  Initial guess for the clipping bound corresponding to the
-                clipping quantile described above. NOTE: If Adaptive clipping is turned off, this is the clipping
-                bound through out FL training.. Defaults to 0.1.
+                clipping quantile described above.
+
+                **NOTE**: If Adaptive clipping is turned off, this is the clipping bound through out FL training.
+
+                Defaults to 0.1.
             weight_noise_multiplier (float, optional): Noise multiplier for the noising of gradients. Defaults to 1.0.
             clipping_noise_multiplier (float, optional): Noise multiplier for the noising of clipping bits.
                 Defaults to 1.0.
             beta (float, optional): Momentum weight for previous weight updates. If it is 0, there is no momentum.
                 Defaults to 0.9.
         """
-        assert initial_parameters is not None
         assert 0.0 <= clipping_quantile <= 1.0
-        self.current_weights = parameters_to_ndarrays(initial_parameters)
-        # Tacking on the initial clipping bound to be sent to the clients
-        initial_parameters.tensors.append(ndarray_to_bytes(np.array([initial_clipping_bound])))
+        self.clipping_bound = initial_clipping_bound
+
+        if initial_parameters:
+            self.add_auxiliary_information(initial_parameters)
+
         super().__init__(
             fraction_fit=fraction_fit,
             fraction_evaluate=fraction_evaluate,
@@ -137,7 +142,6 @@ class ClientLevelDPFedAvgM(BasicFedAvg):
         self.server_learning_rate = server_learning_rate
         self.clipping_learning_rate = clipping_learning_rate
         self.clipping_quantile = clipping_quantile
-        self.clipping_bound = initial_clipping_bound
         self.weight_noise_multiplier = weight_noise_multiplier
         self.clipping_noise_multiplier = clipping_noise_multiplier
         self.beta = beta
@@ -151,8 +155,28 @@ class ClientLevelDPFedAvgM(BasicFedAvg):
         self.m_t: NDArrays | None = None
 
     def __repr__(self) -> str:
-        rep = f"ClientLevelDPFedAvgM(accept_failures={self.accept_failures})"
-        return rep
+        """
+        Printable representation of the object.
+
+        Returns:
+            (str): Printable representation of the object.
+        """
+        return f"ClientLevelDPFedAvgM(accept_failures={self.accept_failures})"
+
+    def add_auxiliary_information(self, original_parameters: Parameters) -> None:
+        """
+        Function for adding in the ``clipping_bound`` to the provided set of parameters. This function is meant to be
+        called after a server requests model weight initialization from a client, allowing the proper information to
+        be included with the model parameters when sent to all clients for model initialization etc.
+
+        Args:
+            original_parameters (Parameters): Original set of parameters provided by a client for model weight
+                initialization
+        """
+        # Copy the model parameters into NDArrays for storage
+        self.current_weights = parameters_to_ndarrays(original_parameters)
+        # Add the clipping bound to the original parameters
+        original_parameters.tensors.append(ndarray_to_bytes(np.array([self.clipping_bound])))
 
     def modify_noise_multiplier(self) -> float:
         """
@@ -164,7 +188,7 @@ class ClientLevelDPFedAvgM(BasicFedAvg):
                 up with a sqrt of a negative number. If this happens a value error is raised.
 
         Returns:
-            float: The modified noise multiplier when performing adaptive clipping.
+            (float): The modified noise multiplier when performing adaptive clipping.
         """
         # Modifying the noise multiplier as in Algorithm 1 of Differentially Private Learning with Adaptive Clipping
         sqrt_argument = pow(self.weight_noise_multiplier, -2.0) - pow(2.0 * self.clipping_noise_multiplier, -2.0)
@@ -179,16 +203,17 @@ class ClientLevelDPFedAvgM(BasicFedAvg):
         self, results: list[tuple[ClientProxy, FitRes]]
     ) -> tuple[list[tuple[NDArrays, int]], NDArrays]:
         """
-        Given results from an FL round of training, this function splits the result into sets of
-        (weights, training counts) and clipping bits. The split is required because the clipping bits are packed with
-        the weights in order to communicate them back to the server. The parameter packer facilitates this splitting.
+        Given results from an FL round of training, this function splits the result into sets of (weights,
+        training counts) and clipping bits. The split is required because the clipping bits are packed with the
+        weights in order to communicate them back to the server. The parameter packer facilitates this splitting.
 
         Args:
             results (list[tuple[ClientProxy, FitRes]]): The client identifiers and the results of their local training
                 that need to be aggregated on the server-side. In this strategy, the clients pack the weights to be
                 aggregated along with a clipping bit calculated during training.
+
         Returns:
-            tuple[list[tuple[NDArrays, int]], NDArrays]: The first tuple is the set of (weights, training counts) per
+            (tuple[list[tuple[NDArrays, int]], NDArrays]): The first tuple is the set of (weights, training counts) per
                 client. The second is a set of clipping bits, one for each client.
         """
         # Sorting the results by elements and sample counts. This is primarily to reduce numerical fluctuations in
@@ -214,7 +239,7 @@ class ClientLevelDPFedAvgM(BasicFedAvg):
 
         Args:
             weights_update (NDArrays): The current update after the weights have been aggregated from the training
-            round.
+                round.
         """
         if not self.m_t:
             self.m_t = weights_update
@@ -226,10 +251,11 @@ class ClientLevelDPFedAvgM(BasicFedAvg):
             ]
 
     def update_current_weights(self) -> None:
-        """
-        This function updates each of the layer weights using the server learning rate and the m_t values
+        r"""
+        This function updates each of the layer weights using the server learning rate and the \(m_t\) values
         (computed with or without momentum).
-        NOTE: It assumes that the values in m_t are UPDATES rather than raw weights.
+
+        **NOTE**: It assumes that the values in \(m_t\) are **UPDATES** rather than raw weights.
         """
         assert self.m_t is not None
         self.current_weights = [
@@ -242,8 +268,9 @@ class ClientLevelDPFedAvgM(BasicFedAvg):
         noised_clipping_bits: float,
     ) -> None:
         """
-        Update the clipping bound help by the server given the noised aggregated clipping bits returned by the clients
-        NOTE: The update formula may be found in the original paper.
+        Update the clipping bound help by the server given the noised aggregated clipping bits returned by the clients.
+
+        **NOTE**: The update formula may be found in the original paper.
 
         Args:
             noised_clipping_bits (float): This is the aggregated noised clipping bits derived from the clients.
@@ -259,7 +286,7 @@ class ClientLevelDPFedAvgM(BasicFedAvg):
 
         Args:
             clipping_bits (NDArrays): Bits associated with each of the clients. These are to be noised and aggregated
-            in order to update the clipping bound on the server side.
+                in order to update the clipping bound on the server side.
         """
         noised_clipping_bits_sum = gaussian_noisy_aggregate_clipping_bits(
             clipping_bits, self.clipping_noise_multiplier
@@ -275,9 +302,11 @@ class ClientLevelDPFedAvgM(BasicFedAvg):
         """
         Aggregate fit using averaging of weights (can be unweighted or weighted) and inject noise and optionally
         perform adaptive clipping updates.
-        NOTE: This assumes that the model weights sent back by the clients are UPDATES rather than raw weights. That is
-        they are theta_client - theta_server rather than just theta_client.
-        NOTE: this function packs the clipping bound for clients as the last member of the parameters list.
+
+        **NOTE**: This assumes that the model weights sent back by the clients are **UPDATES** rather than raw weights.
+        That is they are ``theta_client - theta_server`` rather than just ``theta_client``.
+
+        **NOTE**: this function packs the clipping bound for clients as the last member of the parameters list.
 
         Args:
             server_round (int): Indicates the server round we're currently on.
@@ -288,19 +317,19 @@ class ClientLevelDPFedAvgM(BasicFedAvg):
                 from clients that experienced an issue during training, such as timeouts or exceptions.
 
         Returns:
-            tuple[Parameters | None, dict[str, Scalar]]: The aggregated model weights and the metrics dictionary.
+            (tuple[Parameters | None, dict[str, Scalar]]): The aggregated model weights and the metrics dictionary.
                 For this strategy, the server also packs a clipping bound to be sent to the clients. This is sent even
                 if adaptive clipping is turned off and the value simply remains constant.
         """
-
         if not results:
             return None, {}
         # Do not aggregate if there are failures and failures are not accepted
         if not self.accept_failures and failures:
             return None, {}
 
-        # If first round compute total expected client weight
-        if self.weighted_aggregation and server_round == 1:
+        # If we're doing weighted aggregation, we need to compute a per_client_example_cap. If it has been provided
+        # manually, we skip this step. Otherwise, we perform the necessary calculations.
+        if self.weighted_aggregation and self.per_client_example_cap is None:
             assert self.sample_counts is not None
 
             total_samples = sum(self.sample_counts)
@@ -362,9 +391,9 @@ class ClientLevelDPFedAvgM(BasicFedAvg):
     ) -> list[tuple[ClientProxy, FitIns]]:
         """
         This function configures a sample of clients for a training round. Due to the privacy accounting, this strategy
-        requires that the sampling manager be of type BaseFractionSamplingManager.
+        requires that the sampling manager be of type ``BaseFractionSamplingManager``.
 
-        The function follows the standard configuration flow where the on_fit_config_fn function is used to produce
+        The function follows the standard configuration flow where the ``on_fit_config_fn`` function is used to produce
         configurations to be sent to all clients. These are packaged with the provided parameters and set over to the
         clients.
 
@@ -372,11 +401,11 @@ class ClientLevelDPFedAvgM(BasicFedAvg):
             server_round (int): Indicates the server round we're currently on.
             parameters (Parameters): The parameters to be used to initialize the clients for the fit round.
             client_manager (ClientManager): The manager used to sample the clients. Currently we restrict this to
-                be BaseFractionSamplingManager, which has a sample_fraction function built in.
+                be ``BaseFractionSamplingManager``, which has a ``sample_fraction`` function built in.
 
         Returns:
-            list[tuple[ClientProxy, FitIns]]: List of sampled client identifiers and the configuration/parameters to
-                be sent to each client (packaged as FitIns).
+            (list[tuple[ClientProxy, FitIns]]): List of sampled client identifiers and the configuration/parameters to
+                be sent to each client (packaged as ``FitIns``).
         """
         # This strategy requires the client manager to be of type at least BaseFractionSamplingManager
         assert isinstance(client_manager, BaseFractionSamplingManager)
@@ -399,9 +428,9 @@ class ClientLevelDPFedAvgM(BasicFedAvg):
     ) -> list[tuple[ClientProxy, EvaluateIns]]:
         """
         This function configures a sample of clients for an eval round. Due to the privacy accounting, this strategy
-        requires that the sampling manager be of type BaseFractionSamplingManager.
+        requires that the sampling manager be of type ``BaseFractionSamplingManager``.
 
-        The function follows the standard configuration flow where the on_evaluate_config_fn function is used to
+        The function follows the standard configuration flow where the ``on_evaluate_config_fn`` function is used to
         produce configurations to be sent to all clients. These are packaged with the provided parameters and set over
         to the clients.
 
@@ -409,13 +438,12 @@ class ClientLevelDPFedAvgM(BasicFedAvg):
             server_round (int): Indicates the server round we're currently on.
             parameters (Parameters): The parameters to be used to initialize the clients for the eval round.
             client_manager (ClientManager): The manager used to grab all of the clients. Currently we restrict this to
-                be BaseFractionSamplingManager, which has a sample_fraction function built in.
+                be ``BaseFractionSamplingManager``, which has a ``sample_fraction`` function built in.
 
         Returns:
-            list[tuple[ClientProxy, EvaluateIns]]: List of sampled client identifiers and the configuration/parameters
-                to be sent to each client (packaged as EvaluateIns)
+            (list[tuple[ClientProxy, EvaluateIns]]): List of sampled client identifiers and the
+                configuration/parameters to be sent to each client (packaged as ``EvaluateIns``).
         """
-
         # This strategy requires the client manager to be of type at least BaseFractionSamplingManager
         assert isinstance(client_manager, BaseFractionSamplingManager)
 

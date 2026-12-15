@@ -13,10 +13,10 @@ from pathlib import Path
 from typing import Any
 
 import torch
-import torchvision.transforms as transforms
 from flwr.common.logger import log
 from PIL import Image
 from torch.utils.data import DataLoader
+from torchvision import transforms
 
 from fl4health.utils.dataset import TensorDataset
 from fl4health.utils.dataset_converter import DatasetConverter
@@ -32,15 +32,13 @@ def load_image(item: dict[str, Any], transform: Callable | None) -> tuple[torch.
         transform (Callable | None): Transformation function to apply to the images.
 
     Returns:
-        tuple[torch.Tensor, int]: A tuple containing the transformed image tensor and the target label.
+        (tuple[torch.Tensor, int]): A tuple containing the transformed image tensor and the target label.
     """
     image_path = item["img_path"]
     image = Image.open(image_path).convert("RGB")
-    if transform:
-        image = transform(image)
-    else:
-        # Default transformation if none provided
-        image = transforms.ToTensor()(image)
+    image = transform(image) if transform else transforms.ToTensor()(image)
+
+    # Default transformation if none provided
     assert isinstance(image, torch.Tensor), f"Image at {image_path} is not a Tensor"
     target = int(torch.tensor(item["extended_labels"]).argmax().item())
     return image, target
@@ -50,7 +48,7 @@ def construct_skin_cancer_tensor_dataset(
     data: list[dict[str, Any]], transform: Callable | None = None, num_workers: int = 8
 ) -> TensorDataset:
     """
-    Construct a TensorDataset for skin cancer data.
+    Construct a ``TensorDataset`` for skin cancer data.
 
     Args:
         data (list[dict[str, Any]]): List of dictionaries containing image paths and labels.
@@ -58,7 +56,7 @@ def construct_skin_cancer_tensor_dataset(
         num_workers (int): Number of workers for parallel processing. Defaults to 8.
 
     Returns:
-        TensorDataset: A TensorDataset containing the processed images and labels.
+        (TensorDataset): A ``TensorDataset`` containing the processed images and labels.
     """
     with ThreadPoolExecutor(max_workers=num_workers) as executor:
         results = list(executor.map(lambda item: load_image(item, transform), data))
@@ -98,7 +96,7 @@ def load_skin_cancer_data(
         seed (int | None): Random seed for shuffling data. Defaults to None.
 
     Returns:
-        tuple[DataLoader, DataLoader, DataLoader, dict[str, int]]: DataLoaders for the training, validation,
+        (tuple[DataLoader, DataLoader, DataLoader, dict[str, int]]): DataLoaders for the training, validation,
             and test sets, and a dictionary with the number of examples in each set.
     """
     if sum(split_percents) != 1.0:

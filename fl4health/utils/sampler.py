@@ -10,12 +10,12 @@ from flwr.common.logger import log
 
 from fl4health.utils.dataset import DictionaryDataset, TensorDataset, select_by_indices
 
+
 T = TypeVar("T")
 D = TypeVar("D", bound=TensorDataset | DictionaryDataset)
 
 
 class LabelBasedSampler(ABC):
-
     def __init__(self, unique_labels: list[Any]) -> None:
         """
         This is an abstract class to be extended to create dataset samplers based on the class of samples.
@@ -34,17 +34,16 @@ class LabelBasedSampler(ABC):
 class MinorityLabelBasedSampler(LabelBasedSampler):
     def __init__(self, unique_labels: list[T], downsampling_ratio: float, minority_labels: Set[T]) -> None:
         """
-        This class is used to subsample a dataset so the classes are distributed in a non-IID way.
-        In particular, the MinorityLabelBasedSampler explicitly downsamples classes based on the
-        downsampling_ratio and minority_labels args used to construct the object. Subsampling a dataset is
-        accomplished by calling the subsample method and passing a BaseDataset object. This will return
-        the resulting subsampled dataset.
+        This class is used to subsample a dataset so the classes are distributed in a non-IID way. In particular, the
+        ``MinorityLabelBasedSampler`` explicitly downsamples classes based on the ``downsampling_ratio`` and
+        ``minority_labels`` args used to construct the object. Subsampling a dataset is accomplished by calling the
+        subsample method and passing a ``BaseDataset`` object. This will return the resulting subsampled dataset.
 
         Args:
             unique_labels (list[T]): The full set of labels contained in the dataset.
             downsampling_ratio (float): The percentage to which the specified "minority" labels are downsampled. For
-                example, if a label L has 10 examples and the downsampling_ratio is 0.2, then 8 of the datapoints with
-                label L are discarded.
+                example, if a label ``L`` has 10 examples and the ``downsampling_ratio`` is 0.2, then 8 of the
+                datapoints with label ``L`` are discarded.
             minority_labels (Set[T]): The labels subject to downsampling.
         """
         super().__init__(unique_labels)
@@ -53,13 +52,13 @@ class MinorityLabelBasedSampler(LabelBasedSampler):
 
     def subsample(self, dataset: D) -> D:
         """
-        Returns a new dataset where samples part of minority_labels are downsampled
+        Returns a new dataset where samples part of ``minority_labels`` are downsampled.
 
         Args:
             dataset (D): Dataset to be modified, through downsampling on specified labels.
 
         Returns:
-            D: New dataset with downsampled labels.
+            (D): New dataset with downsampled labels.
         """
         assert dataset.targets is not None, "A label-based sampler requires targets but this dataset has no targets"
         selected_indices_list: list[torch.Tensor] = []
@@ -79,8 +78,8 @@ class MinorityLabelBasedSampler(LabelBasedSampler):
 
     def _get_random_subsample(self, tensor_to_subsample: torch.Tensor, subsample_size: int) -> torch.Tensor:
         """
-        Given a tensor a new tensor is created by selecting a set of rows from the original tensor of
-        size subsample_size
+        Given a tensor a new tensor is created by selecting a set of rows from the original tensor of size
+        ``subsample_size``.
 
         Args:
             tensor_to_subsample (torch.Tensor): Tensor to be subsampled. Assumes that we're subsampling rows of the
@@ -88,7 +87,7 @@ class MinorityLabelBasedSampler(LabelBasedSampler):
             subsample_size (int): How many rows we want to extract from the tensor.
 
         Returns:
-            torch.Tensor: New tensor with subsampled rows
+            (torch.Tensor): New tensor with subsampled rows
         """
         # NOTE: Assumes subsampling on rows
         tensor_size = tensor_to_subsample.shape[0]
@@ -106,18 +105,19 @@ class DirichletLabelBasedSampler(LabelBasedSampler):
         beta: float = 100,
     ) -> None:
         """
-        class used to subsample a dataset so the classes of samples are distributed in a non-IID way.
-        In particular, the DirichletLabelBasedSampler uses a dirichlet distribution to determine the number
-        of samples from each class. The sampler is constructed by passing a beta parameter that determines
-        the level of heterogeneity and a sample_percentage that determines the relative size of the modified
-        dataset. Subsampling a dataset is accomplished by calling the subsample method and passing a BaseDataset
-        object. This will return the resulting subsampled dataset.
+        Class used to subsample a dataset so the classes of samples are distributed in a non-IID way. In particular,
+        the ``DirichletLabelBasedSampler`` uses a Dirichlet distribution to determine the number of samples from each
+        class. The sampler is constructed by passing a beta parameter that determines the level of heterogeneity and a
+        ``sample_percentage`` that determines the relative size of the modified dataset. Subsampling a dataset is
+        accomplished by calling the subsample method and passing a ``BaseDataset`` object. This will return the
+        resulting  subsampled dataset.
 
-        NOTE: The range for beta is (0, infinity). The larger the value of beta, the more evenly the multinomial
-        probability of the labels will be. The smaller beta is the more heterogeneous it is.
+        **NOTE**: The range for beta is (0, \\(\\infty\\)). The larger the value of beta, the more evenly the
+        multinomial probability of the labels will be. The smaller beta is the more heterogeneous it is.
 
-        np.random.dirichlet([1]*5): array([0.23645891, 0.08857052, 0.29519184, 0.2999956 , 0.07978313])
-        np.random.dirichlet([1000]*5): array([0.2066252 , 0.19644968, 0.20080513, 0.19992536, 0.19619462])
+        `#!python np.random.dirichlet([1]*5): array([0.23645891, 0.08857052, 0.29519184, 0.2999956 , 0.07978313])`
+
+        `#!python np.random.dirichlet([1000]*5): array([0.2066252 , 0.19644968, 0.20080513, 0.19992536, 0.19619462])`
 
         Args:
             unique_labels (list[Any]): The full set of labels contained in the dataset.
@@ -146,13 +146,13 @@ class DirichletLabelBasedSampler(LabelBasedSampler):
 
     def subsample(self, dataset: D) -> D:
         """
-        Returns a new dataset where samples are selected based on a dirichlet distribution over labels
+        Returns a new dataset where samples are selected based on a Dirichlet distribution over labels.
 
         Args:
             dataset (D): Dataset to be modified, through downsampling on specified labels.
 
         Returns:
-            D: New dataset with downsampled labels.
+            (D): New dataset with downsampled labels.
         """
         assert dataset.targets is not None, "A label-based sampler requires targets but this dataset has no targets"
         assert self.sample_percentage <= 1.0
@@ -164,7 +164,7 @@ class DirichletLabelBasedSampler(LabelBasedSampler):
 
         num_samples_per_class = [math.ceil(prob * total_num_samples) for prob in self.probabilities]
 
-        # For each class sample the given number of samples from the class specific indices
+        # For each class, sample the given number of samples from the class specific indices
         # torch.multinomial is used to uniformly sample indices the size of given number of samples
         sampled_class_idx_list = [
             class_idx[

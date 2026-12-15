@@ -15,6 +15,9 @@ from flwr.server.client_proxy import ClientProxy
 from fl4health.strategies.basic_fedavg import BasicFedAvg
 
 
+EVALUATE_FN_TYPE = Callable[[int, NDArrays, dict[str, Scalar]], tuple[float, dict[str, Scalar]] | None] | None
+
+
 class Flash(BasicFedAvg):
     def __init__(
         self,
@@ -24,13 +27,11 @@ class Flash(BasicFedAvg):
         min_fit_clients: int = 2,
         min_evaluate_clients: int = 2,
         min_available_clients: int = 2,
-        evaluate_fn: (
-            Callable[[int, NDArrays, dict[str, Scalar]], tuple[float, dict[str, Scalar]] | None] | None
-        ) = None,
+        evaluate_fn: EVALUATE_FN_TYPE = None,
         on_fit_config_fn: Callable[[int], dict[str, Scalar]] | None = None,
         on_evaluate_config_fn: Callable[[int], dict[str, Scalar]] | None = None,
         accept_failures: bool = True,
-        initial_parameters: Parameters,
+        initial_parameters: Parameters | None,
         fit_metrics_aggregation_fn: MetricsAggregationFn | None = None,
         evaluate_metrics_aggregation_fn: MetricsAggregationFn | None = None,
         eta: float = 1e-1,
@@ -41,46 +42,33 @@ class Flash(BasicFedAvg):
         weighted_aggregation: bool = False,
         weighted_eval_losses: bool = False,
     ) -> None:
-        """Flash: Concept Drift Adaptation in Federated Learning.
+        """
+        Flash: Concept Drift Adaptation in Federated Learning.
 
         Implementation based on https://proceedings.mlr.press/v202/panchal23a/panchal23a.pdf
 
         Args:
-            fraction_fit : float, optional
-                Fraction of clients used during training. Defaults to 1.0.
-            fraction_evaluate : float, optional
-                Fraction of clients used during validation. Defaults to 1.0.
-            min_fit_clients : int, optional
-                Minimum number of clients used during training. Defaults to 2.
-            min_evaluate_clients : int, optional
-                Minimum number of clients used during validation. Defaults to 2.
-            min_available_clients : int, optional
-                Minimum number of total clients in the system. Defaults to 2.
-            evaluate_fn : Callable[[int, NDArrays, dict[str, Scalar] | None,
-                          tuple[float, dict[str, Scalar]]]] | None
-                Optional function used for validation. Defaults to None.
-            on_fit_config_fn : Callable[[int], dict[str, Scalar]], optional
-                Function used to configure training. Defaults to None.
-            on_evaluate_config_fn : Callable[[int], dict[str, Scalar]], optional
-                Function used to configure validation. Defaults to None.
-            accept_failures : bool, optional
-                Whether or not accept rounds containing failures. Defaults to True.
-            initial_parameters : Parameters
-                Initial global model parameters.
-            fit_metrics_aggregation_fn : MetricsAggregationFn | None
-                Metrics aggregation function, optional.
-            evaluate_metrics_aggregation_fn: MetricsAggregationFn | None
-                Metrics aggregation function, optional.
-            eta : float, optional
-                Server-side learning rate. Defaults to 1e-1.
-            eta_l : float, optional
-                Client-side learning rate. Defaults to 1e-1.
-            beta_1 : float, optional
-                Momentum parameter. Defaults to 0.9.
-            beta_2 : float, optional
-                Second moment parameter. Defaults to 0.99.
-            tau : float, optional
-                Controls the algorithm's degree of adaptability. Defaults to 1e-9.
+            initial_parameters (Parameters | None): Initial global model parameters.
+            fraction_fit (float, optional): Fraction of clients used during training. Defaults to 1.0.
+            fraction_evaluate (float, optional): Fraction of clients used during validation. Defaults to 1.0.
+            min_fit_clients (int, optional): Minimum number of clients used during training. Defaults to 2.
+            min_evaluate_clients (int, optional): Minimum number of clients used during validation. Defaults to 2.
+            min_available_clients (int, optional): Minimum number of total clients in the system. Defaults to 2.
+            evaluate_fn (EVALUATE_FN_TYPE, optional): Optional function used for validation. Defaults to None.
+            on_fit_config_fn (Callable[[int], dict[str, Scalar]] | None, optional): Function used to configure
+                training. Defaults to None.
+            on_evaluate_config_fn (Callable[[int], dict[str, Scalar]] | None, optional): Function used to configure
+                validation. Defaults to None.
+            accept_failures (bool, optional): Whether or not accept rounds containing failures. Defaults to True.
+            fit_metrics_aggregation_fn (MetricsAggregationFn | None, optional): Metrics aggregation function. Defaults
+                to None.
+            evaluate_metrics_aggregation_fn (MetricsAggregationFn | None, optional): Metrics aggregation function.
+                Defaults to None.
+            eta (float, optional): Server-side learning rate. Defaults to 1e-1.
+            eta_l (float, optional): Client-side learning rate. Defaults to 1e-1.
+            beta_1 (float, optional): Momentum parameter. Defaults to 0.9.
+            beta_2 (float, optional): Second moment parameter. Defaults to 0.99.
+            tau (float, optional): Controls the algorithm's degree of adaptability. Defaults to 1e-9.
             weighted_aggregation (bool, optional): Determines whether parameter aggregation is a linearly weighted
                 average or a uniform average. Flash default is a uniform average by the number of clients.
                 Defaults to False.
@@ -88,6 +76,8 @@ class Flash(BasicFedAvg):
                 averages or a uniform average. Flash default is a uniform average of the losses by dividing
                 the total loss by the number of clients. Defaults to False.
         """
+        if initial_parameters:
+            self.current_weights = parameters_to_ndarrays(initial_parameters)
 
         super().__init__(
             fraction_fit=fraction_fit,
@@ -105,7 +95,6 @@ class Flash(BasicFedAvg):
             weighted_aggregation=weighted_aggregation,
             weighted_eval_losses=weighted_eval_losses,
         )
-        self.current_weights = parameters_to_ndarrays(initial_parameters)
         self.eta = eta
         self.eta_l = eta_l
         self.tau = tau
@@ -118,11 +107,23 @@ class Flash(BasicFedAvg):
 
     def __repr__(self) -> str:
         """Compute a string representation of the strategy."""
-        rep = f"Flash(accept_failures={self.accept_failures})"
-        return rep
+        return f"Flash(accept_failures={self.accept_failures})"
+
+    def add_auxiliary_information(self, original_parameters: Parameters) -> None:
+        """
+        Function for saving the ``original_parameters`` as the current weights after asking a client for model
+        weight initialization. Unlike other strategies that leverage this function, we don't need to pack in new
+        information, just save the client-side initialized model parameters.
+
+        Args:
+            original_parameters (Parameters): Original set of parameters provided by a client for model weight
+                initialization
+        """
+        # Copy the model parameters into NDArrays for storage
+        self.current_weights = parameters_to_ndarrays(original_parameters)
 
     def _update_parameters(self, delta_t: NDArrays) -> None:
-        """Update m_t, v_t, beta_3, and d_t per-element"""
+        """Update m_t, v_t, beta_3, and d_t per-element."""
         for i, (delta, m_prev, v_prev, d_prev) in enumerate(zip(delta_t, self.m_t, self.v_t, self.d_t)):
             delta_squared = np.square(delta)
             # Update m_t
@@ -146,7 +147,6 @@ class Flash(BasicFedAvg):
         failures: list[tuple[ClientProxy, FitRes] | BaseException],
     ) -> tuple[Parameters | None, dict[str, Scalar]]:
         """Aggregate fit results using the Flash method."""
-
         fedavg_parameters_aggregated, metrics_aggregated = super().aggregate_fit(
             server_round=server_round, results=results, failures=failures
         )

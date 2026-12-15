@@ -3,6 +3,7 @@ import concurrent.futures
 from flwr.common.typing import Code, GetPropertiesIns, GetPropertiesRes
 from flwr.server.client_proxy import ClientProxy
 
+
 PollResultsAndFailures = tuple[
     list[tuple[ClientProxy, GetPropertiesRes]],
     list[tuple[ClientProxy, GetPropertiesRes] | BaseException],
@@ -24,7 +25,6 @@ def _handle_finished_future_after_poll(
         failures (list[tuple[ClientProxy, GetPropertiesRes] | BaseException]): The set of failing results that
             have accumulated for the polling.
     """
-
     # Check if there was an exception
     failure = future.exception()
     if failure is not None:
@@ -54,7 +54,7 @@ def poll_client(client: ClientProxy, ins: GetPropertiesIns) -> tuple[ClientProxy
             properties.
 
     Returns:
-        tuple[ClientProxy, GetPropertiesRes]: Returns the resulting properties from the client response.
+        (tuple[ClientProxy, GetPropertiesRes]): Returns the resulting properties from the client response.
     """
     property_res: GetPropertiesRes = client.get_properties(ins=ins, timeout=None, group_id=None)
     return client, property_res
@@ -70,16 +70,15 @@ def poll_clients(
 
     Args:
         client_instructions (list[tuple[ClientProxy, GetPropertiesIns]]): This is the set of instructions for the
-            polling to be passed to each client. Each client is represented by a single ClientProxy in the list.
+            polling to be passed to each client. Each client is represented by a single ``ClientProxy`` in the list.
         max_workers (int | None): This is the maximum number of concurrent workers to be used by the server to
             poll the clients. This should be set if pooling an extremely large number, if none a maximum of 32 workers
             are used.
         timeout (float | None): How long the executor should wait to receive a response before moving on.
 
     Returns:
-        PollResultsAndFailures: Object holding the results and failures associate with the concurrent polling.
+        (PollResultsAndFailures): Object holding the results and failures associate with the concurrent polling.
     """
-
     with concurrent.futures.ThreadPoolExecutor(max_workers=max_workers) as executor:
         submitted_fs = {
             executor.submit(poll_client, client_proxy, property_ins)

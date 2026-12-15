@@ -4,10 +4,12 @@ from collections.abc import Sequence
 
 import numpy as np
 import torch
-import torch.nn as nn
+from torch import nn
 from torch.utils.data import DataLoader
 
-from fl4health.utils.metrics import Metric, MetricManager
+from fl4health.metrics.base_metrics import Metric
+from fl4health.metrics.metric_managers import MetricManager
+
 
 warnings.filterwarnings("ignore", category=UserWarning)
 
@@ -26,14 +28,14 @@ def write_measurement_results(eval_write_path: str, metric, results: dict[str, f
 
 def load_local_model(run_folder_dir: str, hospital_names: str) -> nn.Module:
     model_checkpoint_path = os.path.join(run_folder_dir, f"client_{hospital_names}_best_model.pkl")
-    model = torch.load(model_checkpoint_path)
+    model = torch.load(model_checkpoint_path, weights_only=False)
     assert isinstance(model, nn.Module)
     return model
 
 
 def load_global_model(run_folder_dir: str) -> nn.Module:
     model_checkpoint_path = os.path.join(run_folder_dir, "server_best_model.pkl")
-    model = torch.load(model_checkpoint_path)
+    model = torch.load(model_checkpoint_path, weights_only=False)
     assert isinstance(model, nn.Module)
     return model
 
@@ -64,5 +66,4 @@ def evaluate_model(
             meter.update(preds, target)
     computed_metric = meter.compute()
     print(computed_metric)
-    metric_results = computed_metric[f"test_meter - prediction - {metrics[0].name}"]
-    return metric_results
+    return computed_metric[f"test_meter - prediction - {metrics[0].name}"]

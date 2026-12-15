@@ -2,12 +2,13 @@ import argparse
 from logging import INFO
 
 import torch
-import torch.nn as nn
 from flamby.datasets.fed_ixi import BATCH_SIZE, LR, NUM_EPOCHS_POOLED, Baseline, BaselineLoss
 from flwr.common.logger import log
+from torch import nn
 from torch.utils.data import DataLoader
 
-from fl4health.utils.metrics import BinarySoftDiceCoefficient, MetricManager
+from fl4health.metrics import BinarySoftDiceCoefficient
+from fl4health.metrics.metric_managers import MetricManager
 from research.flamby.flamby_data_utils import construct_fed_ixi_train_val_datasets
 from research.flamby.single_node_trainer import SingleNodeTrainer
 from research.flamby.utils import summarize_model_info
@@ -30,9 +31,9 @@ class FedIxiLocalTrainer(SingleNodeTrainer):
         self.train_loader = DataLoader(train_dataset, batch_size=BATCH_SIZE, shuffle=True)
         self.val_loader = DataLoader(validation_dataset, batch_size=BATCH_SIZE, shuffle=False)
 
-        # NOTE: We set the out_channels_first_layer to 12 rather than the default of 8. This roughly doubles the size
-        # of the baseline model to be used (1106520 DOF). This is to allow for a fair parameter comparison with FENDA
-        # and APFL
+        # NOTE: We set the out_channels_first_layer to 12 rather than the default of 8. This roughly doubles the
+        # size of the baseline model to be used (1106520 DOF). This is to allow for a fair parameter comparison with
+        # FENDA and APFL
         self.model: nn.Module = Baseline(out_channels_first_layer=12).to(self.device)
         summarize_model_info(self.model)
 

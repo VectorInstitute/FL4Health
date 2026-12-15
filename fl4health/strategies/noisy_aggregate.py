@@ -15,7 +15,7 @@ def add_noise_to_array(layer: NDArray, noise_std_dev: float, denominator: int) -
         denominator (int): Normalization value for scaling down the values in the array.
 
     Returns:
-        NDArray: The element-wise noised array, scaled by the denominator value.
+        (NDArray): The element-wise noised array, scaled by the denominator value.
     """
     layer_noise = np.random.normal(0.0, noise_std_dev, layer.shape)
     return (1.0 / denominator) * (layer + layer_noise)
@@ -23,19 +23,19 @@ def add_noise_to_array(layer: NDArray, noise_std_dev: float, denominator: int) -
 
 def add_noise_to_ndarrays(client_model_updates: list[NDArrays], sigma: float, n_clients: int) -> NDArrays:
     """
-    This function adds centered gaussian noise (with standard deviation sigma) to the uniform average  of the list
+    This function adds centered Gaussian noise (with standard deviation sigma) to the uniform average  of the list
     of the numpy arrays provided.
 
     Args:
         client_model_updates (list[NDArrays]): List of lists of numpy arrays. Each member of the list represents a
             set of numpy arrays, each of which should be averaged element-wise with the corresponding array from the
-            other lists. These will have centered gaussian noise added.
-        sigma (float): The standard deviation of the centered gaussian noise to be added to each element.
+            other lists. These will have centered Gaussian noise added.
+        sigma (float): The standard deviation of the centered Gaussian noise to be added to each element.
         n_clients (int): The number of arrays in the average. This should be the same as the size of
-            client_model_updates in almost all cases.
+            ``client_model_updates`` in almost all cases.
 
     Returns:
-        NDArrays: Average of the centered gaussian noised arrays.
+        (NDArrays): Average of the centered Gaussian noised arrays.
     """
     layer_sums: NDArrays = [
         add_noise_to_array(reduce(np.add, layer_updates), sigma, n_clients)
@@ -48,24 +48,23 @@ def gaussian_noisy_unweighted_aggregate(
     results: list[tuple[NDArrays, int]], noise_multiplier: float, clipping_bound: float
 ) -> NDArrays:
     """
-    Compute unweighted average of weights. Apply gaussian noise to the sum of these weights prior to normalizing.
+    Compute unweighted average of weights. Apply Gaussian noise to the sum of these weights prior to normalizing.
 
     Args:
         results (list[tuple[NDArrays, int]]): List of tuples containing the model updates and the number of samples
             for each client.
-        noise_multiplier (float): The multiplier on the clipping bound to determine the std of noise applied to weight
-            updates.
+        noise_multiplier (float): The multiplier on the clipping bound to determine the std. dev. of noise applied to
+            weight updates.
         clipping_bound (float): The clipping bound applied to client model updates.
 
     Returns:
-        NDArrays: Model update for a given round.
+        (NDArrays): Model update for a given round.
     """
     n_clients = len(results)
     # dropping number of data points component
     client_model_updates = [ndarrays for ndarrays, _ in results]
     sigma = noise_multiplier * clipping_bound
-    layer_sums = add_noise_to_ndarrays(client_model_updates, sigma, n_clients)
-    return layer_sums
+    return add_noise_to_ndarrays(client_model_updates, sigma, n_clients)
 
 
 def gaussian_noisy_weighted_aggregate(
@@ -77,7 +76,7 @@ def gaussian_noisy_weighted_aggregate(
     total_client_weight: float,
 ) -> NDArrays:
     """
-    Compute weighted average of weights. Apply gaussian noise to the sum of these weights prior to normalizing.
+    Compute weighted average of weights. Apply Gaussian noise to the sum of these weights prior to normalizing.
 
     Weighted Implementation based on https://arxiv.org/pdf/1710.06963.pdf.
 
@@ -85,15 +84,15 @@ def gaussian_noisy_weighted_aggregate(
     Args:
         results (list[tuple[NDArrays, int]]): List of tuples containing the model updates and the number of samples
             for each client.
-        noise_multiplier (float): The multiplier on the clipping bound to determine the std of noise applied to weight
-            updates.
+        noise_multiplier (float): The multiplier on the clipping bound to determine the std. dev. of noise applied to
+            weight updates.
         clipping_bound (float):  The clipping bound applied to client model updates.
         fraction_fit (float): Fraction of clients sampled each round.
         per_client_example_cap (float): The maximum number samples per client.
         total_client_weight (float): The total client weight across samples.
 
     Returns:
-        NDArrays: Noised model update for a given round.
+        (NDArrays): Noised model update for a given round.
     """
     n_clients = len(results)
     client_model_updates: list[NDArrays] = []
@@ -120,9 +119,7 @@ def gaussian_noisy_weighted_aggregate(
     updated_clipping_bound = clipping_bound * max(client_coefficients)
 
     sigma = (noise_multiplier * updated_clipping_bound) / fraction_fit
-    layer_sums = add_noise_to_ndarrays(client_model_updates, sigma, n_clients)
-
-    return layer_sums
+    return add_noise_to_ndarrays(client_model_updates, sigma, n_clients)
 
 
 def gaussian_noisy_aggregate_clipping_bits(bits: NDArrays, noise_std_dev: float) -> float:
@@ -136,7 +133,7 @@ def gaussian_noisy_aggregate_clipping_bits(bits: NDArrays, noise_std_dev: float)
         noise_std_dev (float): The standard deviation of the centered Gaussian noise applied to the bits.
 
     Returns:
-        float: The uniformly averaged noisy bit.
+        (float): The uniformly averaged noisy bit.
     """
     n_clients = len(bits)
     bit_sum = reduce(np.add, bits)

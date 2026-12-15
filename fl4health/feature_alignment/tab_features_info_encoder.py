@@ -3,26 +3,25 @@ from __future__ import annotations
 import json
 
 import pandas as pd
-from cyclops.data.df.feature import TabularFeatures
 from flwr.common.typing import Scalar
 from sklearn.feature_extraction.text import CountVectorizer
 
+from fl4health.feature_alignment.feature_type_extraction import TabularFeatures
 from fl4health.feature_alignment.tabular_feature import MetaData, TabularFeature
 from fl4health.feature_alignment.tabular_type import TabularType
 
 
 class TabularFeaturesInfoEncoder:
-    """
-    This class encodes all the information required to perform feature
-    alignment on tabular datasets.
-
-    Args:
-        tabular_features (list[TabularFeature]): List of all tabular features.
-        tabular_targets (list[TabularFeature]): List of all targets.
-        (Note: targets are not included in tabular_features)
-    """
-
     def __init__(self, tabular_features: list[TabularFeature], tabular_targets: list[TabularFeature]) -> None:
+        """
+        This class encodes all the information required to perform feature alignment on tabular datasets.
+
+        **NOTE**: targets are not included in tabular_features
+
+        Args:
+            tabular_features (list[TabularFeature]): List of all tabular features.
+            tabular_targets (list[TabularFeature]): List of all targets.
+        """
         self.tabular_features = sorted(tabular_features, key=TabularFeature.get_feature_name)
         self.tabular_targets = sorted(tabular_targets, key=TabularFeature.get_feature_name)
 
@@ -69,18 +68,17 @@ class TabularFeaturesInfoEncoder:
         else:
             fill_value = fill_values[feature_name]
 
-        if feature_type == TabularType.ORDINAL or feature_type == TabularType.BINARY:
+        if feature_type in {TabularType.ORDINAL, TabularType.BINARY}:
             # Extract categories information.
             feature_categories = sorted(df[feature_name].unique().tolist())
             return TabularFeature(feature_name, feature_type, fill_value, feature_categories)
-        elif feature_type == TabularType.STRING:
+        if feature_type == TabularType.STRING:
             # Extract vocabulary from a string column of df.
             count_vectorizer = CountVectorizer()
             count_vectorizer.fit(df[feature_name])
             vocabulary = count_vectorizer.vocabulary_
             return TabularFeature(feature_name, feature_type, fill_value, vocabulary)
-        else:
-            return TabularFeature(feature_name, feature_type, fill_value)
+        return TabularFeature(feature_name, feature_type, fill_value)
 
     @staticmethod
     def encoder_from_dataframe(
@@ -91,7 +89,6 @@ class TabularFeaturesInfoEncoder:
     ) -> TabularFeaturesInfoEncoder:
         features_list = sorted(df.columns.values.tolist())
         features_list.remove(id_column)
-        # Leverage cyclops to perform type inference
         tab_features = TabularFeatures(
             data=df.reset_index(), features=features_list, by=id_column, targets=target_columns
         )
@@ -101,7 +98,7 @@ class TabularFeaturesInfoEncoder:
         tabular_features = []
         # Construct TabularFeature objects.
         for feature_name in features_to_types:
-            feature_type = TabularType(features_to_types[feature_name])
+            feature_type = TabularType(features_to_types[feature_name].value)
             tabular_feature = TabularFeaturesInfoEncoder._construct_tab_feature(
                 df, feature_name, feature_type, fill_values
             )

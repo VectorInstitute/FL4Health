@@ -7,13 +7,13 @@ from flwr.common.typing import Config
 from fl4health.checkpointing.client_module import ClientCheckpointAndStateModule
 from fl4health.clients.basic_client import BasicClient
 from fl4health.losses.perfcl_loss import PerFclLoss
+from fl4health.metrics.base_metrics import Metric
 from fl4health.model_bases.perfcl_base import PerFclModel
 from fl4health.parameter_exchange.layer_exchanger import FixedLayerExchanger
 from fl4health.parameter_exchange.parameter_exchanger_base import ParameterExchanger
 from fl4health.reporting.base_reporter import BaseReporter
 from fl4health.utils.client import clone_and_freeze_model
 from fl4health.utils.losses import EvaluationLosses, LossMeterType
-from fl4health.utils.metrics import Metric
 from fl4health.utils.typing import TorchFeatureType, TorchInputType, TorchPredType, TorchTargetType
 
 
@@ -35,18 +35,20 @@ class PerFclClient(BasicClient):
     ) -> None:
         """
         This client is used to perform client-side training associated with the PerFCL method derived in
-        https://www.sciencedirect.com/science/article/pii/S0031320323002078. The approach attempts to manipulate the
-        training dynamics of a parallel weight split model with a global feature extractor, that is aggregated
-        on the server-side with FedAvg and a local feature extractor that is only locally trained. This method is
-        related to FENDA, but with additional losses on the latent spaces of the local and global feature extractors.
+        https://www.sciencedirect.com/science/article/pii/S0031320323002078.
+
+        The approach attempts to manipulate the training dynamics of a parallel weight split model with a global
+        feature extractor, that is aggregated on the server-side with FedAvg and a local feature extractor that is
+        only locally trained. This method is related to FENDA, but with additional losses on the latent spaces of the
+        local and global feature extractors.
 
         Args:
-            data_path (Path): path to the data to be used to load the data for client-side training
-            metrics (Sequence[Metric]): Metrics to be computed based on the labels and predictions of the client model
-            device (torch.device): Device indicator for where to send the model, batches, labels etc. Often 'cpu' or
-                'cuda'
+            data_path (Path): path to the data to be used to load the data for client-side training.
+            metrics (Sequence[Metric]): Metrics to be computed based on the labels and predictions of the client model.
+            device (torch.device): Device indicator for where to send the model, batches, labels etc. Often "cpu" or
+                "cuda".
             loss_meter_type (LossMeterType, optional): Type of meter used to track and compute the losses over
-                each batch. Defaults to LossMeterType.AVERAGE.
+                each batch. Defaults to ``LossMeterType.AVERAGE``.
             checkpoint_and_state_module (ClientCheckpointAndStateModule | None, optional): A module meant to handle
                 both checkpointing and state saving. The module, and its underlying model and state checkpointing
                 components will determine when and how to do checkpointing during client-side training.
@@ -54,7 +56,7 @@ class PerFclClient(BasicClient):
             reporters (Sequence[BaseReporter] | None, optional): A sequence of FL4Health reporters which the client
                 should send data to. Defaults to None.
             progress_bar (bool, optional): Whether or not to display a progress bar during client training and
-                validation. Uses tqdm. Defaults to False
+                validation. Uses ``tqdm``. Defaults to False
             client_name (str | None, optional): An optional client name that uniquely identifies a client.
                 If not passed, a hash is randomly generated. Client state will use this as part of its state file
                 name. Defaults to None.
@@ -63,9 +65,9 @@ class PerFclClient(BasicClient):
             local_feature_loss_temperature (float, optional): Temperature to be used in the contrastive loss
                 associated with constraining the local feature extractor in the PerFCL loss. Defaults to 0.5.
             global_feature_contrastive_loss_weight (float, optional): Weight on the contrastive loss value associated
-                with the global feature extractor. REFERRED TO AS MU in the original paper. Defaults to 1.0.
+                with the global feature extractor. **REFERRED TO AS MU** in the original paper. Defaults to 1.0.
             local_feature_contrastive_loss_weight (float, optional): Weight on the contrastive loss value associated
-                with the local feature extractor. REFERRED TO AS GAMMA in the original paper.  Defaults to 1.0.
+                with the local feature extractor. **REFERRED TO AS GAMMA** in the original paper.  Defaults to 1.0.
         """
         super().__init__(
             data_path=data_path,
@@ -93,15 +95,15 @@ class PerFclClient(BasicClient):
     def get_parameter_exchanger(self, config: Config) -> ParameterExchanger:
         """
         Sets the parameter exchanger to be used by the clients to send parameters to and receive them from the server
-        For PerFCL clients, a FixedLayerExchanger is used by default. We also required that the model being exchanged
-        is of the PerFclModel type to ensure that the appropriate layers are exchanged.
+        For PerFCL clients, a ``FixedLayerExchanger`` is used by default. We also required that the model being
+        exchanged is of the ``PerFclModel`` type to ensure that the appropriate layers are exchanged.
 
         Args:
             config (Config): Configuration provided by the server.
 
         Returns:
-            ParameterExchanger: FixedLayerExchanger meant to only exchange a subset of model layers with the server
-                for aggregation.
+            (ParameterExchanger): ``FixedLayerExchanger`` meant to only exchange a subset of model layers with the
+                server for aggregation.
         """
         assert isinstance(self.model, PerFclModel)
         return FixedLayerExchanger(self.model.layers_to_exchange())
@@ -114,7 +116,7 @@ class PerFclClient(BasicClient):
             features (torch.Tensor): features to be flattened
 
         Returns:
-            torch.Tensor: flattened feature vectors of shape (batch, -1)
+            (torch.Tensor): flattened feature vectors of shape (batch, -1)
         """
         return features.reshape(len(features), -1)
 
@@ -126,7 +128,7 @@ class PerFclClient(BasicClient):
         old_global_module components will not have been.
 
         Returns:
-            bool: Indicates True if all of the modules are not None
+            (bool): Indicates True if all of the modules are not None
         """
         return (
             self.old_local_module is not None
@@ -139,14 +141,14 @@ class PerFclClient(BasicClient):
         Computes the prediction(s) and features of the model(s) given the input.
 
         Args:
-            input (TorchInputType): Inputs to be fed into the model. TorchInputType is simply an alias
-            for the union of torch.Tensor and dict[str, torch.Tensor].
+            input (TorchInputType): Inputs to be fed into the model. ``TorchInputType`` is simply an alias
+                for the union of ``torch.Tensor`` and ``dict[str, torch.Tensor]``.
 
         Returns:
-            tuple[dict[str, torch.Tensor], dict[str, torch.Tensor]]: A tuple in which the first element
-            contains predictions indexed by name and the second element contains intermediate activations
-            index by name. Specifically the features of the model, features of the global model and features of
-            the old model are returned. All predictions included in dictionary will be used to compute metrics.
+            (tuple[dict[str, torch.Tensor], dict[str, torch.Tensor]]): A tuple in which the first element
+                contains predictions indexed by name and the second element contains intermediate activations
+                index by name. Specifically the features of the model, features of the global model and features of
+                the old model are returned. All predictions included in dictionary will be used to compute metrics.
         """
         # For PerFCL models, we required the input to simply be a torch.Tensor
         assert isinstance(input, torch.Tensor)
@@ -171,7 +173,7 @@ class PerFclClient(BasicClient):
         and global feature extraction weights/modules to be used in the next round of client-side training.
 
         Args:
-            local_steps (int): Number of steps performed during training
+            local_steps (int): Number of steps performed during training.
             loss_dict (dict[str, float]): Losses computed during training.
             config (Config): The config from the server
         """
@@ -187,8 +189,8 @@ class PerFclClient(BasicClient):
         """
         This function is called prior to the start of client-side training, but after the server parameters have be
         received and injected into the model. In this case, it is used to save the aggregated global feature extractor
-        weights/module representing the initial state of this module BEFORE this iteration of client-side training
-        but AFTER server-side aggregation.
+        weights/module representing the initial state of this module **BEFORE** this iteration of client-side training
+        but **AFTER** server-side aggregation.
 
         Args:
             current_server_round (int): Current server round being performed.
@@ -211,18 +213,18 @@ class PerFclClient(BasicClient):
         losses aimed at manipulating the local and global feature extractor latent spaces.
 
         Args:
-            preds (dict[str, torch.Tensor]): Prediction(s) of the model(s) indexed by name.
-            features (dict[str, torch.Tensor]): Feature(s) of the model(s) indexed by name.
-            target (torch.Tensor): Ground truth data to evaluate predictions against.
+            preds (TorchPredType): Prediction(s) of the model(s) indexed by name.
+            features (TorchFeatureType): Feature(s) of the model(s) indexed by name.
+            target (TorchTargetType): Ground truth data to evaluate predictions against.
 
         Returns:
-            tuple[torch.Tensor, dict[str, torch.Tensor]]; A tuple with:
-                - The tensor for the total loss
-                - A dictionary with `loss`, `total_loss`, `global_feature_contrastive_loss`, and
-                    `local_feature_contrastive_loss` representing the various and relevant pieces of the loss
-                    calculations
-        """
+            (tuple[torch.Tensor, dict[str, torch.Tensor]]): A tuple with:
 
+                - The tensor for the total loss
+                - A dictionary with ``loss``, ``total_loss``, ``global_feature_contrastive_loss``, and
+                  ``local_feature_contrastive_loss`` representing the various and relevant pieces of the loss
+                  calculations
+        """
         loss = self.criterion(preds["prediction"], target)
         # If any of these are None then we don't compute the PerFCL loss. This will happen on the first client-side
         # training run.
@@ -263,13 +265,13 @@ class PerFclClient(BasicClient):
         additional loss components associated with the PerFCL loss function.
 
         Args:
-            preds (dict[str, torch.Tensor]): Prediction(s) of the model(s) indexed by name.
-                All predictions included in dictionary will be used to compute metrics.
-            features: (dict[str, torch.Tensor]): Feature(s) of the model(s) indexed by name.
-            target: (torch.Tensor): Ground truth data to evaluate predictions against.
+            preds (TorchPredType): Prediction(s) of the model(s) indexed by name. All predictions included
+                in dictionary will be used to compute metrics.
+            features (dict[str, torch.Tensor]): Feature(s) of the model(s) indexed by name.
+            target (torch.Tensor): Ground truth data to evaluate predictions against.
 
         Returns:
-            EvaluationLosses: an instance of EvaluationLosses containing checkpoint loss and additional losses
+            (EvaluationLosses): An instance of ``EvaluationLosses`` containing checkpoint loss and additional losses
                 indexed by name.
         """
         _, additional_losses = self.compute_loss_and_additional_losses(preds, features, target)

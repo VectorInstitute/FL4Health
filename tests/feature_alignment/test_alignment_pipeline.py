@@ -8,7 +8,7 @@ from fl4health.feature_alignment.tabular_type import TabularType
 
 @pytest.fixture
 def create_df1() -> pd.DataFrame:
-    df = pd.DataFrame(
+    return pd.DataFrame(
         {
             "ID": [1, 2, 3, 4],
             "Name": [
@@ -22,12 +22,11 @@ def create_df1() -> pd.DataFrame:
             "Wealth": [10.5, 20.4, 30.2, 300],
         }
     )
-    return df
 
 
 @pytest.fixture
 def create_df2() -> pd.DataFrame:
-    df = pd.DataFrame(
+    return pd.DataFrame(
         {
             "ID": [1, 2, 3, 4],
             "Name": [
@@ -43,12 +42,11 @@ def create_df2() -> pd.DataFrame:
             "Wealth": [10.5, 20.4, 30.2, 300],
         }
     )
-    return df
 
 
 @pytest.fixture
 def create_df3() -> pd.DataFrame:
-    df = pd.DataFrame(
+    return pd.DataFrame(
         {
             "ID": [1, 2, 3, 4],
             "Name": [
@@ -64,7 +62,6 @@ def create_df3() -> pd.DataFrame:
             "Wealth": [10.5, 20.4, 30.2, 300],
         }
     )
-    return df
 
 
 def test_encoding(create_df1: pd.DataFrame) -> None:
@@ -75,8 +72,7 @@ def test_encoding(create_df1: pd.DataFrame) -> None:
     assert encoder.get_target_columns() == ["Wealth"]
     # Note that since the dataframe is very small (number of unique values is small),
     # both "Name" and "Age" were inferred to be of type
-    #  TabularType.ORDINAL according to
-    # cyclops' type inference algorithm.
+    #  TabularType.ORDINAL
     assert len(encoder.features_by_type(TabularType.ORDINAL)) == 2
     assert len(encoder.features_by_type(TabularType.BINARY)) == 1
     assert len(encoder.features_by_type(TabularType.STRING)) == 0

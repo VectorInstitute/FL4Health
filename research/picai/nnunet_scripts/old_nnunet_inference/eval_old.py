@@ -3,18 +3,19 @@ import contextlib
 import os
 import warnings
 from collections import defaultdict
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from os.path import join
 from typing import Any
 
 import numpy as np
 from numpy.typing import NDArray
 
+
 with contextlib.redirect_stdout(open(os.devnull, "w")):
-    from picai_eval import evaluate, evaluate_folder
-    from picai_eval.image_utils import read_image
-    from picai_eval.metrics import Metrics as PicaiEvalMetrics
-    from report_guided_annotation import extract_lesion_candidates
+    from picai_eval import evaluate, evaluate_folder  # type: ignore[import-not-found]
+    from picai_eval.image_utils import read_image  # type: ignore[import-not-found]
+    from picai_eval.metrics import Metrics as PicaiEvalMetrics  # type: ignore[import-not-found]
+    from report_guided_annotation import extract_lesion_candidates  # type: ignore[import-not-found]
 
 warnings.simplefilter("ignore", category=FutureWarning)
 
@@ -23,10 +24,10 @@ def load_images_from_folder(
     folder: str,
     case_identifiers: list[str],
     postfixes: list[str] | None = None,
-    extensions: list[str] = [".nii.gz", ".nii", ".mha", ".mhd", ".npz", ".npy"],
+    extensions: Sequence[str] = [".nii.gz", ".nii", ".mha", ".mhd", ".npz", ".npy"],
 ) -> NDArray:
     """
-    Loads images from a folder given a list of case identifiers
+    Loads images from a folder given a list of case identifiers.
 
     Args:
         folder (str): The folder containing the images
@@ -39,7 +40,7 @@ def load_images_from_folder(
             Defaults to [".nii.gz", ".nii", ".mha", ".mhd", ".npz", ".npy"].
 
     Returns:
-        NDArray: A numpy array containing the images for each case identifier.
+        (NDArray): A numpy array containing the images for each case identifier.
             The first dimension will be the number of images and those images
             will be in the same order as was given by the case_identifiers
             argument
@@ -60,14 +61,14 @@ def load_images_from_folder(
 
 def get_detection_maps(probability_maps: NDArray) -> NDArray:
     """
-    Generates detection maps from probability maps by doing lesion extraction
+    Generates detection maps from probability maps by doing lesion extraction.
 
     Args:
         probability_maps (NDArray): A numpy array containing the predicted
             probability maps. Should be shape (num_samples, num_classes, ...)
 
     Returns:
-        NDArray: A numpy array of the detection maps for each class. Note that
+        (NDArray): A numpy array of the detection maps for each class. Note that
             a detection map is not created for the background class which is
             assumed to be at index 0. Therefore the output shape is
             (num_samples, num_classes-1, ...)
@@ -88,12 +89,12 @@ def get_picai_metrics(
     detection_maps: NDArray,
     ground_truth_annotations: NDArray,
     case_identifiers: Iterable[str] | None = None,
-    **kwargs: Any
+    **kwargs: Any,
 ) -> PicaiEvalMetrics:
     """
     Computes the picai evaluation metrics provided the predicted lesion
     detection maps and the ground truth annotations. Extends picai_eval to
-    allow multiclass evaluation
+    allow multiclass evaluation.
 
     Args:
         detection_maps (NDArray): The predicted lesion detection maps. Must
@@ -113,7 +114,7 @@ def get_picai_metrics(
             arguments
 
     Returns:
-        picai_eval.metrics.Metrics: A picai eval metrics object that has
+        (picai_eval.metrics.Metrics): A picai eval metrics object that has
             combined the results from all classes into a single object
     """
     if "y_det" in kwargs or "y_true" in kwargs or "subject_list" in kwargs:
@@ -126,9 +127,9 @@ def get_picai_metrics(
     if detection_maps.shape[1] != ground_truth_annotations.shape[1]:
         # Assume background class has not been removed
         ground_truth_annotations = ground_truth_annotations[:, 1:]
-        assert (
-            detection_maps.shape == ground_truth_annotations.shape
-        ), "Got unexpected shapes for detection maps and ground truth annotations"
+        assert detection_maps.shape == ground_truth_annotations.shape, (
+            "Got unexpected shapes for detection maps and ground truth annotations"
+        )
 
     # Evaluation must be calculated separately for each class
     num_classes = detection_maps.shape[1]
@@ -139,7 +140,7 @@ def get_picai_metrics(
                 y_det=detection_maps[:, cls],
                 y_true=ground_truth_annotations[:, cls],
                 subject_list=case_identifiers,
-                **kwargs
+                **kwargs,
             )
         )
 

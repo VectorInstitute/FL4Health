@@ -1,4 +1,5 @@
-"""Uses Auto3dSeg from monai to train a segmentation model
+"""
+Uses Auto3dSeg from monai to train a segmentation model.
 
 -Assumes dataset is formatted following nnUNet structure for consistency
 """
@@ -15,27 +16,26 @@ from monai.apps.auto3dseg.auto_runner import AutoRunner
 
 def gen_dataset_list(data_dir: str, output_path: str | None = None, ext: str = ".nii.gz") -> str:
     """
-    Generates a MONAI dataset list for an nnUNet structured dataset
+    Generates a MONAI dataset list for an nnUNet structured dataset.
 
-    Note: Rather than having a single image and label, this checks for multiple
-        channels following the nnunet dataset formatting guidelines, and passes
-        a list of filepaths for each channel as the value for the image key
+    **NOTE**: Rather than having a single image and label, this checks for multiple channels following the nnunet
+    dataset formatting guidelines, and passes a list of filepaths for each channel as the value for the image key
 
     Args:
         data_dir (str): Path to the nnUNet_raw dataset.
-        output_path (str | None): Where and what to save the file as. Must be a json.
-            Default is to save as datalist.json in the data_dir
+        output_path (str | None, optional): Where and what to save the file as. Must be a json. Default is to save as
+            datalist.json in the data_dir. Defaults to None.
+        ext (str, optional): Extension to use. Defaults to ".nii.gz".
 
     Returns:
-        str: The path to where the datalist file was saved
+        (str): The path to where the datalist file was saved
     """
-
     train_dir = join(data_dir, "imagesTr")
     test_dir = join(data_dir, "testTr")
 
     # Get the list of unique channel identifiers
     dataset_json = load_json(join(data_dir, "dataset.json"))
-    channels = [int(dataset_json["labels"][ch]) for ch in dataset_json["labels"].keys()]
+    channels = [int(dataset_json["labels"][ch]) for ch in dataset_json["labels"]]
 
     # Initialize datalist
     # The values to the testing and training keys should be a list of dictionaries
@@ -44,7 +44,7 @@ def gen_dataset_list(data_dir: str, output_path: str | None = None, ext: str = "
 
     # nnUNet datasets store images as unique-case-identifier_xxxx.ext
     # xxxx is a 4 digit integer representing the channel/modality.
-    # ext is the file extention
+    # ext is the file extension
     # Labels are stored as unique-case-identifier.ext as they do not have multiple channels
 
     if os.path.exists(test_dir):  # nnUNet Datasets do not always have test sets

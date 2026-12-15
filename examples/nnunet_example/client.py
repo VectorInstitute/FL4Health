@@ -5,8 +5,9 @@ from logging import DEBUG, INFO
 from os.path import exists, join
 from pathlib import Path
 
-from fl4health.checkpointing.checkpointer import PerRoundStateCheckpointer
 from fl4health.checkpointing.client_module import ClientCheckpointAndStateModule
+from fl4health.checkpointing.state_checkpointer import ClientStateCheckpointer
+
 
 with warnings.catch_warnings():
     # Silence deprecation warnings from sentry sdk due to flwr and wandb
@@ -18,13 +19,18 @@ import torch
 from flwr.client import start_client
 from flwr.common.logger import log, update_console_handler
 from nnunetv2.dataset_conversion.convert_MSD_dataset import convert_msd_dataset
-from torchmetrics.segmentation import GeneralizedDiceScore
 
 from fl4health.clients.nnunet_client import NnunetClient
+from fl4health.metrics.base_metrics import Metric
+from fl4health.metrics.compound_metrics import EmaMetric
+from fl4health.metrics.efficient_metrics import BinaryDice, MultiClassDice
 from fl4health.utils.load_data import load_msd_dataset
-from fl4health.utils.metrics import TorchMetric, TransformsMetric
 from fl4health.utils.msd_dataset_sources import get_msd_dataset_enum, msd_num_labels
-from fl4health.utils.nnunet_utils import get_segs_from_probs, set_nnunet_env
+from fl4health.utils.nnunet_utils import set_nnunet_env_and_reload_modules
+from fl4health.utils.random import set_all_random_seeds
+
+
+N_CLASSES_2D = 2
 
 
 def main(
@@ -45,34 +51,40 @@ def main(
 
     # Load the dataset if necessary
     msd_dataset_enum = get_msd_dataset_enum(msd_dataset_name)
-    nnUNet_raw = join(dataset_path, "nnunet_raw")
-    if not exists(join(nnUNet_raw, msd_dataset_enum.value)):
+    nn_unet_raw = join(dataset_path, "nnunet_raw")
+    if not exists(join(nn_unet_raw, msd_dataset_enum.value)):
         log(INFO, f"Downloading and extracting {msd_dataset_enum.value} dataset")
-        load_msd_dataset(nnUNet_raw, msd_dataset_name)
+        load_msd_dataset(nn_unet_raw, msd_dataset_name)
 
     # The dataset ID will be the same as the MSD Task number
     dataset_id = int(msd_dataset_enum.value[4:6])
     nnunet_dataset_name = f"Dataset{dataset_id:03d}_{msd_dataset_enum.value.split('_')[1]}"
 
     # Convert the msd dataset if necessary
-    if not exists(join(nnUNet_raw, nnunet_dataset_name)):
+    if not exists(join(nn_unet_raw, nnunet_dataset_name)):
         log(INFO, f"Converting {msd_dataset_enum.value} into nnunet dataset")
-        convert_msd_dataset(source_folder=join(nnUNet_raw, msd_dataset_enum.value))
+        convert_msd_dataset(source_folder=join(nn_unet_raw, msd_dataset_enum.value))
 
-    # Create a metric
-    dice = TransformsMetric(
-        metric=TorchMetric(
-            name="Pseudo DICE",
-            metric=GeneralizedDiceScore(
-                num_classes=msd_num_labels[msd_dataset_enum], weight_type="square", include_background=False
-            ).to(device),
-        ),
-        pred_transforms=[torch.sigmoid, get_segs_from_probs],
-    )
+    # Create dice metric
+    dice: Metric
+    if msd_num_labels[msd_dataset_enum] > N_CLASSES_2D:
+        dice = MultiClassDice(
+            batch_dim=None,  # Aggregate across all samples in batch/round
+            label_dim=1,  # Separate dice for each output class
+            name="Dice",
+            threshold=1,  # Use an argmax to binarize output logits (unactivated)
+            ignore_background=1,  # Ignore background class
+        )
+    else:  # Background class is automatically ignored for BinaryDice
+        dice = BinaryDice(batch_dim=None, label_dim=1, name="Dice", threshold=1)
 
+    # Create EMA Dice metric
+    ema_dice = EmaMetric(dice)
+
+    # State checkpointer (being overhauled soon)
     if intermediate_client_state_dir is not None:
         checkpoint_and_state_module = ClientCheckpointAndStateModule(
-            state_checkpointer=PerRoundStateCheckpointer(Path(intermediate_client_state_dir))
+            state_checkpointer=ClientStateCheckpointer(Path(intermediate_client_state_dir))
         )
     else:
         checkpoint_and_state_module = None
@@ -87,7 +99,7 @@ def main(
         compile=compile,
         # BaseClient Args
         device=device,
-        metrics=[dice],
+        metrics=[dice, ema_dice],
         progress_bar=verbose,
         checkpoint_and_state_module=checkpoint_and_state_module,
         client_name=client_name,
@@ -107,8 +119,6 @@ if __name__ == "__main__":
             nnunet segmentation model and trains it in a federated setting",
     )
 
-    # I have to use underscores instead of dashes because thats how they
-    # defined it in run_smoke_tests
     parser.add_argument(
         "--dataset_path",
         type=str,
@@ -146,7 +156,7 @@ if __name__ == "__main__":
             even if the preprocessed data is found to already exist",
     )
     parser.add_argument(
-        "--server_address",
+        "--server-address",
         type=str,
         required=False,
         default="0.0.0.0:8080",
@@ -189,20 +199,42 @@ if __name__ == "__main__":
         help="[OPTIONAL] Name of the client used to name client state checkpoint. \
         Defaults to None, in which case a random name is generated for the client",
     )
+    parser.add_argument(
+        "--seed",
+        action="store",
+        type=int,
+        help="Seed for the random number generators across python, torch, and numpy",
+        required=False,
+    )
 
     args = parser.parse_args()
+
+    # Set the random seed for reproducibility
+
+    # NOTE: This implementation does not cover all sources of randomness in nnUNet, so complete
+    # determinism cannot be achieved. The nnUNet maintainers have confirmed that full determinism
+    # is not possible (see linked issue below). However, our current approach provides a reasonable
+    # level of deterministic behavior for most practical purposes.
+    # Reference: https://github.com/VectorInstitute/FL4Health/pull/411#:~:text=MIC%2DDKFZ/nnUNet%231906
+    set_all_random_seeds(
+        # NOTE: Setting seed comes at the cost of runtime performance. Benchmarking especially should be enabled
+        # for long-running experiments.
+        args.seed,
+        disable_torch_benchmarking=True,
+        use_deterministic_torch_algos=True,
+    )
 
     # Set the log level
     update_console_handler(level=args.logLevel)
 
     # Create nnunet directory structure and set environment variables
-    nnUNet_raw = join(args.dataset_path, "nnunet_raw")
-    nnUNet_preprocessed = join(args.dataset_path, "nnunet_preprocessed")
-    os.makedirs(nnUNet_raw, exist_ok=True)
-    os.makedirs(nnUNet_preprocessed, exist_ok=True)
-    set_nnunet_env(
-        nnUNet_raw=nnUNet_raw,
-        nnUNet_preprocessed=nnUNet_preprocessed,
+    nn_unet_raw = join(args.dataset_path, "nnunet_raw")
+    nn_unet_preprocessed = join(args.dataset_path, "nnunet_preprocessed")
+    os.makedirs(nn_unet_raw, exist_ok=True)
+    os.makedirs(nn_unet_preprocessed, exist_ok=True)
+    set_nnunet_env_and_reload_modules(
+        nnUNet_raw=nn_unet_raw,
+        nnUNet_preprocessed=nn_unet_preprocessed,
         nnUNet_results=join(args.dataset_path, "nnUNet_results"),
     )
 

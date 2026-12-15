@@ -3,20 +3,20 @@ from pathlib import Path
 
 import flwr as fl
 import torch
-import torch.nn as nn
 from flwr.common.typing import Config
+from torch import nn
 from torch.nn.modules.loss import _Loss
 from torch.optim import Optimizer
 from torch.utils.data import DataLoader
 
 from examples.models.cnn_model import Net
 from fl4health.clients.partial_weight_exchange_client import PartialWeightExchangeClient
+from fl4health.metrics import Accuracy
 from fl4health.parameter_exchange.layer_exchanger import DynamicLayerExchanger
 from fl4health.parameter_exchange.parameter_exchanger_base import ParameterExchanger
 from fl4health.parameter_exchange.parameter_selection_criteria import LayerSelectionFunctionConstructor
 from fl4health.utils.config import narrow_dict_type
 from fl4health.utils.load_data import load_cifar10_data
-from fl4health.utils.metrics import Accuracy
 from fl4health.utils.sampler import DirichletLabelBasedSampler
 
 
@@ -56,9 +56,7 @@ class CifarDynamicLayerClient(PartialWeightExchangeClient):
             else layer_selection_function_constructor.select_by_threshold()
         )
 
-        parameter_exchanger = DynamicLayerExchanger(layer_selection_function=layer_selection_function)
-
-        return parameter_exchanger
+        return DynamicLayerExchanger(layer_selection_function=layer_selection_function)
 
 
 if __name__ == "__main__":

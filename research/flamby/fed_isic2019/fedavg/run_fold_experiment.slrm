@@ -55,6 +55,10 @@ if [[ "${SLURM_JOB_PARTITION}" == "t4v2" ]] || \
     export NCCL_SOCKET_IFNAME=bond0
 fi
 
+# This environment variable must be set in order to force torch to use deterministic algorithms. See documentation
+# in fl4health/utils/random.py for more information
+export CUBLAS_WORKSPACE_CONFIG=:4096:8
+
 # Process Inputs
 
 SERVER_CONFIG_PATH=$1
@@ -67,7 +71,10 @@ SERVER_ADDRESS=$6
 # Create the artifact directory
 mkdir "${ARTIFACT_DIR}"
 
-RUN_NAMES=( "Run1" "Run2" "Run3" "Run4" "Run5" )
+# Switch to 5 runs for https://arxiv.org/abs/2309.16825 reproduction without seeds
+# RUN_NAMES=( "Run1" "Run2" "Run3" "Run4" "Run5" )
+RUN_NAMES=( "Run1" "Run2" "Run3" )
+SEEDS=( 2021 2022 2023 )
 
 echo "Python Venv Path: ${VENV_PATH}"
 
@@ -83,6 +90,8 @@ which python
 
 for RUN_NAME in "${RUN_NAMES[@]}";
 do
+    RUN_NAME="${RUN_NAMES[i]}"
+    SEED="${SEEDS[i]}"
     # create the run directory
     RUN_DIR="${ARTIFACT_DIR}${RUN_NAME}/"
     echo "Starting Run and logging artifacts at ${RUN_DIR}"
@@ -119,6 +128,7 @@ do
         --artifact_dir ${ARTIFACT_DIR} \
         --run_name ${RUN_NAME} \
         --server_address ${SERVER_ADDRESS} \
+        --seed ${SEED} \
         > ${SERVER_OUTPUT_FILE} 2>&1 &
 
     # Sleep for 20 seconds to allow the server to come up.
@@ -140,6 +150,7 @@ do
             --client_number ${c} \
             --learning_rate ${CLIENT_LR} \
             --server_address ${SERVER_ADDRESS} \
+            --seed ${SEED} \
             > ${CLIENT_LOG_PATH} 2>&1 &
     done
 

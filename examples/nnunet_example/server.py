@@ -1,31 +1,27 @@
 import argparse
 import json
 import pickle
-import warnings
 from functools import partial
 from pathlib import Path
 
-import yaml
-
-with warnings.catch_warnings():
-    # Silence deprecation warnings from sentry sdk due to flwr and wandb
-    # https://github.com/adap/flower/issues/4086
-    warnings.filterwarnings("ignore", category=DeprecationWarning)
-    import wandb  # noqa: F401
-
 import flwr as fl
 import torch
+import yaml
 from flwr.common.parameter import ndarrays_to_parameters
 from flwr.common.typing import Config
 from flwr.server.client_manager import SimpleClientManager
 from flwr.server.strategy import FedAvg
 
-from examples.utils.functions import make_dict_with_epochs_or_steps
-from fl4health.checkpointing.checkpointer import PerRoundStateCheckpointer
 from fl4health.checkpointing.server_module import NnUnetServerCheckpointAndStateModule
+from fl4health.checkpointing.state_checkpointer import NnUnetServerStateCheckpointer
+from fl4health.metrics.metric_aggregation import (
+    evaluate_metrics_aggregation_fn,
+    fit_metrics_aggregation_fn,
+)
 from fl4health.parameter_exchange.full_exchanger import FullParameterExchanger
 from fl4health.servers.nnunet_server import NnunetServer
-from fl4health.utils.metric_aggregation import evaluate_metrics_aggregation_fn, fit_metrics_aggregation_fn
+from fl4health.utils.config import make_dict_with_epochs_or_steps
+from fl4health.utils.random import set_all_random_seeds
 
 
 def get_config(
@@ -50,7 +46,8 @@ def get_config(
 
     # Check if plans were provided
     if nnunet_plans is not None:
-        plans_bytes = pickle.dumps(json.load(open(nnunet_plans, "r")))
+        with open(nnunet_plans, "r") as f:
+            plans_bytes = pickle.dumps(json.load(f))
         config["nnunet_plans"] = plans_bytes
 
     return config
@@ -75,7 +72,7 @@ def main(
     )
 
     if config.get("starting_checkpoint"):
-        model = torch.load(config["starting_checkpoint"])
+        model = torch.load(config["starting_checkpoint"], weights_only=False)
         # Of course nnunet stores their pytorch models differently.
         params = ndarrays_to_parameters([val.cpu().numpy() for _, val in model["network_weights"].items()])
     else:
@@ -93,12 +90,14 @@ def main(
     )
 
     state_checkpointer = (
-        PerRoundStateCheckpointer(Path(intermediate_server_state_dir))
+        NnUnetServerStateCheckpointer(Path(intermediate_server_state_dir))
         if intermediate_server_state_dir is not None
         else None
     )
     checkpoint_and_state_module = NnUnetServerCheckpointAndStateModule(
-        model=None, parameter_exchanger=FullParameterExchanger(), state_checkpointer=state_checkpointer
+        model=None,
+        parameter_exchanger=FullParameterExchanger(),
+        state_checkpointer=state_checkpointer,
     )
 
     server = NnunetServer(
@@ -140,7 +139,7 @@ if __name__ == "__main__":
     )
 
     parser.add_argument(
-        "--intermediate-server-state-dir",
+        "--intermediate-server-state_dir",
         type=str,
         required=False,
         default=None,
@@ -156,10 +155,25 @@ if __name__ == "__main__":
             None, in which case the server will generate random name \
             ",
     )
+    parser.add_argument(
+        "--seed",
+        action="store",
+        type=int,
+        help="Seed for the random number generators across python, torch, and numpy",
+        required=False,
+    )
     args = parser.parse_args()
 
     with open(args.config_path, "r") as f:
         config = yaml.safe_load(f)
+
+    # Set the random seed for reproducibility
+    # NOTE: This implementation does not cover all sources of randomness in nnUNet, so complete
+    # determinism cannot be achieved. The nnUNet maintainers have confirmed that full determinism
+    # is not possible (see linked issue below). However, our current approach provides a reasonable
+    # level of deterministic behavior for most practical purposes.
+    # Reference: https://github.com/VectorInstitute/FL4Health/pull/411#:~:text=MIC%2DDKFZ/nnUNet%231906
+    set_all_random_seeds(args.seed)
 
     main(
         config,

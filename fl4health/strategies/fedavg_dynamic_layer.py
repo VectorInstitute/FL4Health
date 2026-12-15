@@ -47,11 +47,10 @@ class FedAvgDynamicLayer(BasicFedAvg):
             min_available_clients (int, optional): Minimum number of clients used during validation. Defaults to 2.
             evaluate_fn (Callable[[int, NDArrays, dict[str, Scalar]], tuple[float, dict[str, Scalar]] | None] | None):
                 Optional function used for central server-side evaluation. Defaults to None.
-            on_fit_config_fn (Callable[[int], dict[str, Scalar]] | None, optional):
-                Function used to configure training by providing a configuration dictionary. Defaults to None.
-            on_evaluate_config_fn (Callable[[int], dict[str, Scalar]] | None, optional):
-                Function used to configure client-side validation by providing a Config dictionary.
-                Defaults to None.
+            on_fit_config_fn (Callable[[int], dict[str, Scalar]] | None, optional): Function used to configure
+                training by providing a configuration dictionary. Defaults to None.
+            on_evaluate_config_fn (Callable[[int], dict[str, Scalar]] | None, optional): Function used to configure
+                client-side validation by providing a ``Config`` dictionary. Defaults to None.
             accept_failures (bool, optional): Whether or not accept rounds containing failures. Defaults to True.
             initial_parameters (Parameters | None, optional): Initial global model parameters. Defaults to None.
             fit_metrics_aggregation_fn (MetricsAggregationFn | None, optional): Metrics aggregation function.
@@ -103,7 +102,7 @@ class FedAvgDynamicLayer(BasicFedAvg):
                 from clients that experienced an issue during training, such as timeouts or exceptions.
 
         Returns:
-            tuple[Parameters | None, dict[str, Scalar]]: The aggregated model weights and the metrics dictionary.
+            (tuple[Parameters | None, dict[str, Scalar]]): The aggregated model weights and the metrics dictionary.
                 For dynamic layer exchange we also pack in the names of all of the layers that were aggregated in this
                 phase to allow client's to insert the values into the proper areas of their models.
         """
@@ -155,13 +154,12 @@ class FedAvgDynamicLayer(BasicFedAvg):
                 alignment during aggregation.
 
         Returns:
-            dict[str, NDArray]: A dictionary mapping the name of the layer that was aggregated to the aggregated
+            (dict[str, NDArray]): A dictionary mapping the name of the layer that was aggregated to the aggregated
                 weights.
         """
         if self.weighted_aggregation:
             return self.weighted_aggregate(results)
-        else:
-            return self.unweighted_aggregate(results)
+        return self.unweighted_aggregate(results)
 
     def weighted_aggregate(self, results: list[tuple[NDArrays, int]]) -> dict[str, NDArray]:
         """
@@ -176,7 +174,7 @@ class FedAvgDynamicLayer(BasicFedAvg):
                 alignment during aggregation.
 
         Returns:
-            dict[str, NDArray]: A dictionary mapping the name of the layer that was aggregated to the aggregated
+            (dict[str, NDArray]): A dictionary mapping the name of the layer that was aggregated to the aggregated
                 weights.
         """
         names_to_layers: defaultdict[str, list[NDArray]] = defaultdict(list)
@@ -188,12 +186,10 @@ class FedAvgDynamicLayer(BasicFedAvg):
                 names_to_layers[name].append(layer * num_examples)
                 total_num_examples[name] += num_examples
 
-        name_to_layers_aggregated = {
+        return {
             name_key: reduce(np.add, names_to_layers[name_key]) / total_num_examples[name_key]
             for name_key in names_to_layers
         }
-
-        return name_to_layers_aggregated
 
     def unweighted_aggregate(self, results: list[tuple[NDArrays, int]]) -> dict[str, NDArray]:
         """
@@ -208,7 +204,7 @@ class FedAvgDynamicLayer(BasicFedAvg):
                 alignment during aggregation.
 
         Returns:
-            dict[str, NDArray]: A dictionary mapping the name of the layer that was aggregated to the aggregated
+            (dict[str, NDArray]): A dictionary mapping the name of the layer that was aggregated to the aggregated
                 weights.
         """
         names_to_layers: defaultdict[str, list[NDArray]] = defaultdict(list)
@@ -220,9 +216,7 @@ class FedAvgDynamicLayer(BasicFedAvg):
                 names_to_layers[name].append(layer)
                 total_num_clients[name] += 1
 
-        name_to_layers_aggregated = {
+        return {
             name_key: reduce(np.add, names_to_layers[name_key]) / total_num_clients[name_key]
             for name_key in names_to_layers
         }
-
-        return name_to_layers_aggregated

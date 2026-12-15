@@ -1,12 +1,15 @@
 from enum import Enum
 
 import torch
-import torch.nn as nn
+from torch import nn
 
 
 class EnsembleAggregationMode(Enum):
     VOTE = "VOTE"
     AVERAGE = "AVERAGE"
+
+
+EXPECTED_MAX_PRED_N_DIMS = 2
 
 
 class EnsembleModel(nn.Module):
@@ -21,8 +24,8 @@ class EnsembleModel(nn.Module):
 
         Args:
             ensemble_models (dict[str, nn.Module]): A dictionary of models that make up the ensemble.
-            aggregation_mode (EnsembleAggregationMode | None): The mode in which to aggregate the
-                predictions of individual models.
+            aggregation_mode (EnsembleAggregationMode | None): The mode in which to aggregate the predictions of
+                individual models.
         """
         super().__init__()
 
@@ -37,8 +40,8 @@ class EnsembleModel(nn.Module):
             input (torch.Tensor): A batch of input data.
 
         Returns:
-            dict[str, torch.Tensor]: A dictionary of predictions of the individual ensemble models
-                as well as prediction of the ensemble as a whole.
+            (dict[str, torch.Tensor]): A dictionary of predictions of the individual ensemble models as well as
+                prediction of the ensemble as a whole.
         """
         preds = {}
         for key, model in self.ensemble_models.items():
@@ -57,28 +60,27 @@ class EnsembleModel(nn.Module):
 
     def ensemble_vote(self, preds_list: list[torch.Tensor]) -> torch.Tensor:
         """
-        Produces the aggregated prediction of the ensemble via voting. Expects predictions
-        to be in a format where the 0 axis represents the sample index and the -1 axis represents
-        the class dimension.
+        Produces the aggregated prediction of the ensemble via voting. Expects predictions to be in a format where
+        the 0 axis represents the sample index and the -1 axis represents the class dimension.
 
         Args:
             preds_list (list[torch.Tensor]): A list of predictions of the models in the ensemble.
 
         Returns:
-            torch.Tensor: The vote prediction of the ensemble.
+            (torch.Tensor): The vote prediction of the ensemble.
         """
         assert all(preds.shape == preds_list[0].shape for preds in preds_list)
         preds_dimension = list(preds_list[0].shape)
 
         # If larger than two dimensions, we map to 2D to perform voting operation (and reshape later)
-        if len(preds_dimension) > 2:
+        if len(preds_dimension) > EXPECTED_MAX_PRED_N_DIMS:
             preds_list = [preds.reshape(-1, preds_dimension[-1]) for preds in preds_list]
 
         # For each model prediction, compute the argmax of the model over the classes and stack column-wise into matrix
         # Each row of matrix represents the argmax of each model for a given sample
         argmax_per_model = torch.hstack([torch.argmax(preds, dim=1, keepdim=True) for preds in preds_list])
         # For each row (sample), compute the unique class predictions and their respective counts
-        index_count_list = map(lambda x: torch.unique(x, return_counts=True), argmax_per_model.unbind())
+        index_count_list = map(lambda x: torch.unique(x, return_counts=True), argmax_per_model.unbind())  # noqa: C417
         # For each element of list (class index, class count) pairing
         # extract index with the highest count and create tensor
         indices_with_highest_counts = torch.tensor([index[torch.argmax(count)] for index, count in index_count_list])
@@ -86,7 +88,7 @@ class EnsembleModel(nn.Module):
         vote_preds = nn.functional.one_hot(indices_with_highest_counts, num_classes=preds_dimension[-1])
 
         # If larger than two dimensions, map back to original dimensions
-        if len(preds_dimension) > 2:
+        if len(preds_dimension) > EXPECTED_MAX_PRED_N_DIMS:
             vote_preds = vote_preds.reshape(*preds_dimension)
 
         return vote_preds
@@ -99,8 +101,7 @@ class EnsembleModel(nn.Module):
             preds_list (list[torch.Tensor]): A list of predictions of the models in the ensemble.
 
         Returns:
-            torch.Tensor: The average prediction of the ensemble.
+            (torch.Tensor): The average prediction of the ensemble.
         """
         stacked_model_preds = torch.stack(preds_list)
-        avg_preds = torch.mean(stacked_model_preds, dim=0)
-        return avg_preds
+        return torch.mean(stacked_model_preds, dim=0)

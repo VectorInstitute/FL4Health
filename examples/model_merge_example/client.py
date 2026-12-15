@@ -3,21 +3,21 @@ from pathlib import Path
 
 import flwr as fl
 import torch
-import torch.nn as nn
 from flwr.common.typing import Config
+from torch import nn
 from torch.utils.data import DataLoader
 
 from examples.models.cnn_model import MnistNet
 from fl4health.clients.model_merge_client import ModelMergeClient
+from fl4health.metrics import Accuracy
 from fl4health.utils.config import narrow_dict_type
 from fl4health.utils.load_data import load_mnist_test_data
-from fl4health.utils.metrics import Accuracy
 
 
 class MnistModelMergeClient(ModelMergeClient):
     def get_model(self, config: Config) -> nn.Module:
         model = MnistNet()
-        checkpoint = torch.load(self.model_path)
+        checkpoint = torch.load(self.model_path, weights_only=False)
         model.load_state_dict(checkpoint["model_state_dict"])
         return model.to(self.device)
 

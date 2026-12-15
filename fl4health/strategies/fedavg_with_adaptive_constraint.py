@@ -2,7 +2,7 @@ from collections.abc import Callable
 from logging import INFO, WARNING
 
 import numpy as np
-from flwr.common import MetricsAggregationFn, NDArrays, Parameters, ndarrays_to_parameters, parameters_to_ndarrays
+from flwr.common import MetricsAggregationFn, NDArrays, Parameters, ndarrays_to_parameters
 from flwr.common.logger import log
 from flwr.common.typing import FitRes, Scalar
 from flwr.server.client_proxy import ClientProxy
@@ -28,7 +28,7 @@ class FedAvgWithAdaptiveConstraint(BasicFedAvg):
         on_fit_config_fn: Callable[[int], dict[str, Scalar]] | None = None,
         on_evaluate_config_fn: Callable[[int], dict[str, Scalar]] | None = None,
         accept_failures: bool = True,
-        initial_parameters: Parameters,
+        initial_parameters: Parameters | None,
         fit_metrics_aggregation_fn: MetricsAggregationFn | None = None,
         evaluate_metrics_aggregation_fn: MetricsAggregationFn | None = None,
         initial_loss_weight: float = 1.0,
@@ -41,12 +41,12 @@ class FedAvgWithAdaptiveConstraint(BasicFedAvg):
     ) -> None:
         """
         A generalization of the fedavg strategy for approaches that use a penalty constraint that we might want to
-        adapt based on the loss trajectory. A quintessential example is FedProx, which uses an l2 penalty on model
-        weight drift and potentially adapts the coefficient based on the aggregated loss. In addition to the model
-        weights, the server also receives the training loss from the clients. If adaptation is enabled, these losses
-        are used to update the loss weight parameter according to the FedProx paper recommendations.
+        adapt based on the loss trajectory. A quintessential example is FedProx, which uses an \\(\\ell^2\\): penalty
+        on model weight drift and potentially adapts the coefficient based on the aggregated loss. In addition to the
+        model weights, the server also receives the training loss from the clients. If adaptation is enabled, these
+        losses are used to update the loss weight parameter according to the FedProx paper recommendations.
 
-        NOTE: Initial parameters are NOT optional. They must be passed for this strategy.
+        **NOTE**: Initial parameters are **NOT** optional. They must be passed for this strategy.
 
         The aggregation strategy for weights is the same as in FedAvg.
 
@@ -55,19 +55,19 @@ class FedAvgWithAdaptiveConstraint(BasicFedAvg):
         Args:
             fraction_fit (float, optional): Fraction of clients used during training. Defaults to 1.0.
             fraction_evaluate (float, optional): Fraction of clients used during validation. Defaults to 1.0.
-            min_fit_clients (int, optional): _description_. Defaults to 2.
+            min_fit_clients (int, optional): Minimum number of clients used during training. Defaults to 2.
             min_evaluate_clients (int, optional): Minimum number of clients used during validation. Defaults to 2.
             min_available_clients (int, optional): Minimum number of total clients in the system.
                 Defaults to 2.
             evaluate_fn (Callable[[int, NDArrays, dict[str, Scalar]], tuple[float, dict[str, Scalar]] | None] | None):
                 Optional function used for central server-side evaluation. Defaults to None.
-            on_fit_config_fn (Callable[[int], dict[str, Scalar]] | None, optional):
-                Function used to configure training by providing a configuration dictionary. Defaults to None.
+            on_fit_config_fn (Callable[[int], dict[str, Scalar]] | None, optional): Function used to configure
+                training by providing a configuration dictionary. Defaults to None.
             on_evaluate_config_fn (Callable[[int], dict[str, Scalar]] | None, optional):
-                Function used to configure client-side validation by providing a Config dictionary.
-               Defaults to None.
+                Function used to configure client-side validation by providing a ``Config`` dictionary.
+                Defaults to None.
             accept_failures (bool, optional): Whether or not accept rounds containing failures. Defaults to True.
-            initial_parameters (Parameters): Initial global model parameters.
+            initial_parameters (Parameters | None, optional): Initial global model parameters.
             fit_metrics_aggregation_fn (MetricsAggregationFn | None, optional): Metrics aggregation function.
                 Defaults to None.
             evaluate_metrics_aggregation_fn (MetricsAggregationFn | None, optional): Metrics aggregation function.
@@ -91,7 +91,6 @@ class FedAvgWithAdaptiveConstraint(BasicFedAvg):
                 aggregated using a weighted or unweighted average. These aggregated losses are used to adjust the
                 proximal weight in the adaptive setting. Defaults to False.
         """
-
         self.loss_weight = initial_loss_weight
         self.adapt_loss_weight = adapt_loss_weight
 
@@ -102,8 +101,8 @@ class FedAvgWithAdaptiveConstraint(BasicFedAvg):
 
         self.previous_loss = float("inf")
 
-        self.server_model_weights = parameters_to_ndarrays(initial_parameters)
-        initial_parameters.tensors.extend(ndarrays_to_parameters([np.array(initial_loss_weight)]).tensors)
+        if initial_parameters:
+            self.add_auxiliary_information(initial_parameters)
 
         super().__init__(
             fraction_fit=fraction_fit,
@@ -124,6 +123,18 @@ class FedAvgWithAdaptiveConstraint(BasicFedAvg):
         self.parameter_packer = ParameterPackerAdaptiveConstraint()
         self.weighted_train_losses = weighted_train_losses
 
+    def add_auxiliary_information(self, original_parameters: Parameters) -> None:
+        """
+        Function for adding in the ``loss_weight`` to the provided set of parameters. This function is meant to be
+        called after a server requests model weight initialization from a client, allowing the proper information to
+        be included with the model parameters when sent to all clients for model initialization etc.
+
+        Args:
+            original_parameters (Parameters): Original set of parameters provided by a client for model weight
+                initialization
+        """
+        original_parameters.tensors.extend(ndarrays_to_parameters([np.array(self.loss_weight)]).tensors)
+
     def aggregate_fit(
         self,
         server_round: int,
@@ -143,7 +154,7 @@ class FedAvgWithAdaptiveConstraint(BasicFedAvg):
                 from clients that experienced an issue during training, such as timeouts or exceptions.
 
         Returns:
-            tuple[Parameters | None, dict[str, Scalar]]: The aggregated model weights and the metrics dictionary.
+            (tuple[Parameters | None, dict[str, Scalar]]): The aggregated model weights and the metrics dictionary.
                 For adaptive constraints, the server also packs a constraint weight to be sent to the clients. This is
                 sent even if adaptive constraint weights are turned off and the value simply remains constant.
         """
@@ -189,17 +200,17 @@ class FedAvgWithAdaptiveConstraint(BasicFedAvg):
 
     def _maybe_update_constraint_weight_param(self, loss: float) -> None:
         """
-        Update constraint weight parameter if adaptive_loss_weight is set to True. Regardless of whether adaptivity
+        Update constraint weight parameter if ``adaptive_loss_weight`` is set to True. Regardless of whether adaptivity
         is turned on at this time, the previous loss seen by the server is updated.
+
+        **NOTE**: For adaptive constraint losses, including FedProx, this loss is exchanged (along with the
+        weights) by each client and is the **VANILLA** loss that does not include the additional penalty losses.
 
         Args:
             loss (float): This is the loss to which we compare the previous loss seen by the server. For Adaptive
             Constraint clients this should be the aggregated training loss seen by each client participating in
             training.
-            NOTE: For adaptive constraint losses, including FedProx, this loss is exchanged (along with the weights)
-            by each client and is the VANILLA loss that does not include the additional penalty losses.
         """
-
         if self.adapt_loss_weight:
             if loss <= self.previous_loss:
                 self.loss_weight_patience_counter += 1

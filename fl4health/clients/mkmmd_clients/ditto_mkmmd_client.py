@@ -3,18 +3,18 @@ from logging import ERROR, INFO
 from pathlib import Path
 
 import torch
-import torch.nn as nn
 from flwr.common.logger import log
 from flwr.common.typing import Config, Scalar
+from torch import nn
 
 from fl4health.checkpointing.client_module import CheckpointMode, ClientCheckpointAndStateModule
 from fl4health.clients.ditto_client import DittoClient
 from fl4health.losses.mkmmd_loss import MkMmdLoss
+from fl4health.metrics.base_metrics import Metric
 from fl4health.model_bases.feature_extractor_buffer import FeatureExtractorBuffer
 from fl4health.reporting.base_reporter import BaseReporter
 from fl4health.utils.client import clone_and_freeze_model
 from fl4health.utils.losses import LossMeterType, TrainingLosses
-from fl4health.utils.metrics import Metric
 from fl4health.utils.typing import TorchFeatureType, TorchInputType, TorchPredType, TorchTargetType
 
 
@@ -41,12 +41,12 @@ class DittoMkMmdClient(DittoClient):
         The MK-MMD loss is added to the local loss to penalize the local model for drifting away from the global model.
 
         Args:
-            data_path (Path): path to the data to be used to load the data for client-side training
-            metrics (Sequence[Metric]): Metrics to be computed based on the labels and predictions of the client model
-            device (torch.device): Device indicator for where to send the model, batches, labels etc. Often 'cpu' or
-                'cuda'
+            data_path (Path): path to the data to be used to load the data for client-side training.
+            metrics (Sequence[Metric]): Metrics to be computed based on the labels and predictions of the client model.
+            device (torch.device): Device indicator for where to send the model, batches, labels etc. Often "cpu" or
+                "cuda".
             loss_meter_type (LossMeterType, optional): Type of meter used to track and compute the losses over
-                each batch. Defaults to LossMeterType.AVERAGE.
+                each batch. Defaults to ``LossMeterType.AVERAGE``.
             checkpoint_and_state_module (ClientCheckpointAndStateModule | None, optional): A module meant to handle
                 both checkpointing and state saving. The module, and its underlying model and state checkpointing
                 components will determine when and how to do checkpointing during client-side training.
@@ -54,7 +54,7 @@ class DittoMkMmdClient(DittoClient):
             reporters (Sequence[BaseReporter] | None, optional): A sequence of FL4Health reporters which the client
                 should send data to. Defaults to None.
             progress_bar (bool, optional): Whether or not to display a progress bar during client training and
-                validation. Uses tqdm. Defaults to False
+                validation. Uses ``tqdm``. Defaults to False
             client_name (str | None, optional): An optional client name that uniquely identifies a client.
                 If not passed, a hash is randomly generated. Client state will use this as part of its state file
                 name. Defaults to None.
@@ -69,7 +69,7 @@ class DittoMkMmdClient(DittoClient):
                 updated after each individual batch based on only that individual batch. Defaults to 20.
             num_accumulating_batches (int, optional): Number of batches to accumulate features to approximate the whole
                 distribution of the latent features for updating beta of the MK-MMD loss. This parameter is only used
-                if beta_global_update_interval is set to larger than 0. Defaults to None.
+                if ``beta_global_update_interval`` is set to larger than 0. Defaults to None.
         """
         super().__init__(
             data_path=data_path,
@@ -101,11 +101,11 @@ class DittoMkMmdClient(DittoClient):
             raise ValueError("Invalid beta_global_update_interval. It should be either -1, 0 or a positive integer.")
         if feature_extraction_layers:
             # By default, all of the features should be flattened for the MK-MMD loss
-            self.flatten_feature_extraction_layers = {layer: True for layer in feature_extraction_layers}
+            self.flatten_feature_extraction_layers = dict.fromkeys(feature_extraction_layers, True)
         else:
             self.flatten_feature_extraction_layers = {}
         self.mkmmd_losses: dict[str, MkMmdLoss] = {}
-        for layer in self.flatten_feature_extraction_layers.keys():
+        for layer in self.flatten_feature_extraction_layers:
             self.mkmmd_losses[layer] = MkMmdLoss(
                 device=self.device, minimize_type_two_error=True, normalize_features=True, layer_name=layer
             ).to(self.device)
@@ -154,7 +154,7 @@ class DittoMkMmdClient(DittoClient):
             # Update betas for the MK-MMD loss based on gathered features during training
             for layer, layer_mkmmd_loss in self.mkmmd_losses.items():
                 layer_mkmmd_loss.betas = layer_mkmmd_loss.optimize_betas(
-                    X=local_distributions[layer], Y=initial_global_distributions[layer], lambda_m=1e-5
+                    x=local_distributions[layer], y=initial_global_distributions[layer], lambda_m=1e-5
                 )
         super().update_after_step(step)
 
@@ -169,10 +169,9 @@ class DittoMkMmdClient(DittoClient):
             initial_global_model (torch.nn.Module): Initial global model to extract features from.
 
         Returns:
-            tuple[dict[str, torch.Tensor], dict[str, torch.Tensor]]: A tuple containing the extracted
-            features using the local and initial global models.
+            (tuple[dict[str, torch.Tensor], dict[str, torch.Tensor]]): A tuple containing the extracted
+                features using the local and initial global models.
         """
-
         self.local_feature_extractor.clear_buffers()
         self.initial_global_feature_extractor.clear_buffers()
 
@@ -225,29 +224,26 @@ class DittoMkMmdClient(DittoClient):
         input: TorchInputType,
     ) -> tuple[TorchPredType, TorchFeatureType]:
         """
-         Computes the predictions for both the GLOBAL and LOCAL models and pack them into the prediction dictionary
+        Computes the predictions for both the **GLOBAL** and **LOCAL** models and pack them into the prediction
+        dictionary.
 
-         Args:
-             input (TorchInputType): Inputs to be fed into the model. If input is
-                 of type dict[str, torch.Tensor], it is assumed that the keys of
-                 input match the names of the keyword arguments of self.model.
-                 forward().
+        Args:
+           input (TorchInputType): Inputs to be fed into the model. If input is of type ``dict[str, torch.Tensor]``,
+               it is assumed that the keys of input match the names of the keyword arguments of
+               ``self.model.forward()``.
 
-         Returns:
-             tuple[TorchPredType, TorchFeatureType]: A tuple in which the
-                 first element contains a dictionary of predictions indexed by
-                 name and the second element contains intermediate activations
-                 indexed by name. By passing features, we can compute all the
-                 losses. All predictions included in dictionary will by default
-                 be used to compute metrics separately.
+        Returns:
+            (tuple[TorchPredType, TorchFeatureType]): A tuple in which the first element contains a dictionary of
+                predictions indexed by name and the second element contains intermediate activations indexed by name.
+                By passing features, we can compute all the losses. All predictions included in dictionary will by
+                default be used to compute metrics separately.
 
         Raises:
-             TypeError: Occurs when something other than a tensor or dict of tensors is passed in to the model's
-             forward method.
-             ValueError: Occurs when something other than a tensor or dict of tensors is returned by the model
-             forward.
+            TypeError: Occurs when something other than a tensor or dict of tensors is passed in to the model's
+                forward method.
+            ValueError: Occurs when something other than a tensor or dict of tensors is returned by the model
+                forward.
         """
-
         # We use features from initial_global_model to compute the MK-MMD loss not the global_model
         global_preds = self.global_model(input)
         local_preds = self.model(input)
@@ -277,20 +273,20 @@ class DittoMkMmdClient(DittoClient):
     ) -> TrainingLosses:
         """
         Computes training losses given predictions of the global and local models and ground truth data.
-        For the local model we add to the vanilla loss function by including Ditto penalty loss which is the l2 inner
-        product between the initial global model weights and weights of the local model. This is stored in backward
-        The loss to optimize the global model is stored in the additional losses dictionary under "global_loss"
+        For the local model we add to the vanilla loss function by including Ditto penalty loss which is the
+        \\(\\ell^2\\) inner product between the initial global model weights and weights of the local model. This is
+        stored in backward The loss to optimize the global model is stored in the additional losses dictionary under
+        “global_loss”.
 
         Args:
-            preds (TorchPredType): Prediction(s) of the model(s) indexed by name.
-                All predictions included in dictionary will be used to compute metrics.
-            features: (TorchFeatureType): Feature(s) of the model(s) indexed by name.
-            target: (TorchTargetType): Ground truth data to evaluate predictions against.
+            preds (TorchPredType): Prediction(s) of the model(s) indexed by name. All predictions included in
+                dictionary will be used to compute metrics.
+            features (TorchFeatureType): Feature(s) of the model(s) indexed by name.
+            target (TorchTargetType): Ground truth data to evaluate predictions against.
 
         Returns:
-            TrainingLosses: an instance of TrainingLosses containing backward loss and
-                additional losses indexed by name. Additional losses includes each loss component and the global model
-                loss tensor.
+            (TrainingLosses): An instance of ``TrainingLosses`` containing backward loss and additional losses indexed
+                by name. Additional losses includes each loss component and the global model loss tensor.
         """
         for layer_loss_module in self.mkmmd_losses.values():
             assert layer_loss_module.training
@@ -333,10 +329,11 @@ class DittoMkMmdClient(DittoClient):
             target (TorchTargetType): Ground truth data to evaluate predictions against.
 
         Returns:
-            tuple[torch.Tensor, dict[str, torch.Tensor]]: A tuple with:
-                - The tensor for the loss
-                - A dictionary of additional losses with their names and values, or None if
-                    there are no additional losses.
+            (tuple[torch.Tensor, dict[str, torch.Tensor]]): A tuple with:
+
+                - The tensor for the loss.
+                - A dictionary of additional losses with their names and values, or None if there are no additional
+                  losses.
         """
         loss, additional_losses = super().compute_loss_and_additional_losses(preds, features, target)
 
@@ -345,7 +342,7 @@ class DittoMkMmdClient(DittoClient):
                 # Update betas for the MK-MMD loss based on computed features during training
                 for layer, layer_mkmmd_loss in self.mkmmd_losses.items():
                     layer_mkmmd_loss.betas = layer_mkmmd_loss.optimize_betas(
-                        X=features[layer], Y=features[" ".join(["init_global", layer])], lambda_m=1e-5
+                        x=features[layer], y=features[" ".join(["init_global", layer])], lambda_m=1e-5
                     )
             # Compute MK-MMD loss
             total_mkmmd_loss = torch.tensor(0.0, device=self.device)

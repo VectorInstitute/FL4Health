@@ -1,29 +1,21 @@
 import copy
 from collections.abc import Sequence
-from logging import INFO
 from pathlib import Path
 
 import torch
-from flwr.common.logger import log
-from flwr.common.typing import Config, NDArrays, Scalar
+from flwr.common.typing import Config, NDArrays
 from opacus.optimizers.optimizer import DPOptimizer
-import uuid
-import os 
-import json
-import timeit
-from flwr.common.logger import log
-from logging import INFO
 
 from fl4health.checkpointing.client_module import ClientCheckpointAndStateModule
 from fl4health.clients.basic_client import BasicClient
 from fl4health.clients.instance_level_dp_client import InstanceLevelDpClient
-from fl4health.parameter_exchange.full_exchanger import FullParameterExchanger
+from fl4health.metrics.base_metrics import Metric
 from fl4health.parameter_exchange.packing_exchanger import FullParameterExchangerWithPacking
 from fl4health.parameter_exchange.parameter_exchanger_base import ParameterExchanger
 from fl4health.parameter_exchange.parameter_packer import ParameterPackerWithControlVariates
 from fl4health.reporting.base_reporter import BaseReporter
 from fl4health.utils.losses import LossMeterType, TrainingLosses
-from fl4health.utils.metrics import Metric
+
 
 ScaffoldTrainStepOutput = tuple[torch.Tensor, torch.Tensor]
 
@@ -46,12 +38,12 @@ class ScaffoldClient(BasicClient):
         Implementation based on https://arxiv.org/pdf/1910.06378.pdf.
 
         Args:
-            data_path (Path): path to the data to be used to load the data for client-side training
-            metrics (Sequence[Metric]): Metrics to be computed based on the labels and predictions of the client model
-            device (torch.device): Device indicator for where to send the model, batches, labels etc. Often 'cpu' or
-                'cuda'
+            data_path (Path): path to the data to be used to load the data for client-side training.
+            metrics (Sequence[Metric]): Metrics to be computed based on the labels and predictions of the client model.
+            device (torch.device): Device indicator for where to send the model, batches, labels etc. Often "cpu" or
+                "cuda".
             loss_meter_type (LossMeterType, optional): Type of meter used to track and compute the losses over
-                each batch. Defaults to LossMeterType.AVERAGE.
+                each batch. Defaults to ``LossMeterType.AVERAGE``.
             checkpoint_and_state_module (ClientCheckpointAndStateModule | None, optional): A module meant to handle
                 both checkpointing and state saving. The module, and its underlying model and state checkpointing
                 components will determine when and how to do checkpointing during client-side training.
@@ -59,7 +51,7 @@ class ScaffoldClient(BasicClient):
             reporters (Sequence[BaseReporter] | None, optional): A sequence of FL4Health reporters which the client
                 should send data to. Defaults to None.
             progress_bar (bool, optional): Whether or not to display a progress bar during client training and
-                validation. Uses tqdm. Defaults to False
+                validation. Uses ``tqdm``. Defaults to False
             client_name (str | None, optional): An optional client name that uniquely identifies a client.
                 If not passed, a hash is randomly generated. Client state will use this as part of its state file
                 name. Defaults to None.
@@ -86,44 +78,39 @@ class ScaffoldClient(BasicClient):
 
     def get_parameters(self, config: Config) -> NDArrays:
         """
-        Packs the parameters and control variates into a single NDArrays to be sent to the server for aggregation
+        Packs the parameters and control variates into a single ``NDArrays`` to be sent to the server for aggregation.
+
+        Args:
+            config (Config): The config is sent by the FL server to allow for customization in the function if desired.
+
+        Returns:
+            (NDArrays): Model parameters and control variates packed together.
         """
         if not self.initialized:
-            log(
-                INFO,
-                "Setting up client and providing full model parameters to the server for initialization",
-            )
+            return self.setup_client_and_return_all_model_parameters(config)
 
-            # If initialized==False, the server is requesting model parameters from which to initialize all other
-            # clients. As such get_parameters is being called before fit or evaluate, so we must call
-            # setup_client first.
-            self.setup_client(config)
+        assert self.model is not None and self.parameter_exchanger is not None
 
-            # Need all parameters even if normally exchanging partial
-            return FullParameterExchanger().push_parameters(self.model, config=config)
-        else:
-            assert self.model is not None and self.parameter_exchanger is not None
+        model_weights = self.parameter_exchanger.push_parameters(self.model, config=config)
 
-            model_weights = self.parameter_exchanger.push_parameters(self.model, config=config)
-
-            # Weights and control variates updates sent to server for aggregation
-            # Control variates updates sent because only client has access to previous client control variate
-            # Therefore it can only be computed locally
-            assert self.client_control_variates_updates is not None
-            packed_params = self.parameter_exchanger.pack_parameters(
-                model_weights, self.client_control_variates_updates
-            )
-            return packed_params
+        # Weights and control variates updates sent to server for aggregation
+        # Control variates updates sent because only client has access to previous client control variate
+        # Therefore it can only be computed locally
+        assert self.client_control_variates_updates is not None
+        return self.parameter_exchanger.pack_parameters(model_weights, self.client_control_variates_updates)
 
     def set_parameters(self, parameters: NDArrays, config: Config, fitting_round: bool) -> None:
         """
         Assumes that the parameters being passed contain model parameters concatenated with server control variates.
         They are unpacked for the clients to use in training. If it's the first time the model is being initialized,
-        we assume the full model is being initialized and use the FullParameterExchanger() to set all model weights
+        we assume the full model is being initialized and use the ``FullParameterExchanger()`` to set all model
+        weights.
+
         Args:
             parameters (NDArrays): Parameters have information about model state to be added to the relevant client
                 model and also the server control variates (initial or after aggregation)
             config (Config): The config is sent by the FL server to allow for customization in the function if desired.
+            fitting_round (bool): Which fitting round (i.e. server round of fitting) that we're on.
         """
         assert self.model is not None and self.parameter_exchanger is not None
 
@@ -149,9 +136,13 @@ class ScaffoldClient(BasicClient):
 
     def update_control_variates(self, local_steps: int) -> None:
         """
-        Updates local control variates along with the corresponding updates
-        according to the option 2 in Equation 4 in https://arxiv.org/pdf/1910.06378.pdf
+        Updates local control variates along with the corresponding updates according to the option 2 in Equation 4 in
+        https://arxiv.org/pdf/1910.06378.pdf.
+
         To be called after weights of local model have been updated.
+
+        Args:
+            local_steps (int): Number of local steps performed during training.
         """
         assert self.client_control_variates is not None
         assert self.server_control_variates is not None
@@ -183,9 +174,8 @@ class ScaffoldClient(BasicClient):
 
     def modify_grad(self) -> None:
         """
-        Modifies the gradient of the local model to correct for client drift.
-        To be called after the gradients have been computed on a batch of data.
-        Updates not applied to params until step is called on optimizer.
+        Modifies the gradient of the local model to correct for client drift. To be called after the gradients have
+        been computed on a batch of data. Updates not applied to params until step is called on optimizer.
         """
         assert self.client_control_variates is not None
         assert self.server_control_variates is not None
@@ -208,8 +198,19 @@ class ScaffoldClient(BasicClient):
 
     def compute_parameters_delta(self, params_1: NDArrays, params_2: NDArrays) -> NDArrays:
         """
-        Computes element-wise difference of two lists of NDarray
-        where elements in params_2 are subtracted from elements in params_1
+        Computes element-wise difference of two lists of ``NDarray`` where elements in ``params_2`` are subtracted from
+        elements in ``params_1``.
+
+        Each ``NDArray`` in the list of ``NDArrays`` are subtracted as
+
+        \\[\\text{params}_{1, i} - \\text{params}_{2, i}\\]
+
+        Args:
+            params_1 (NDArrays): First set of parameters
+            params_2 (NDArrays): Second set of parameters
+
+        Returns:
+            (NDArrays): \\(\\text{params}_1 - \\text{params}_2\\)
         """
         parameter_delta: NDArrays = [param_1 - param_2 for param_1, param_2 in zip(params_1, params_2)]
 
@@ -217,8 +218,11 @@ class ScaffoldClient(BasicClient):
 
     def transform_gradients(self, losses: TrainingLosses) -> None:
         """
-        Hook function for model training only called after backwards pass but before
-        optimizer step. Used to modify gradient to correct for client drift in Scaffold.
+        Hook function for model training only called after backwards pass but before optimizer step. Used to modify
+        gradient to correct for client drift in Scaffold.
+
+        Args:
+            losses (TrainingLosses): losses is not used in this transformation.
         """
         self.modify_grad()
 
@@ -229,37 +233,55 @@ class ScaffoldClient(BasicClient):
         delta_control_variates: NDArrays,
     ) -> NDArrays:
         """
-        Computes the updated local control variates according to option 2 in Equation 4 of paper
-        """
+        Computes the updated local control variates according to option 2 in Equation 4 of paper.
 
+        The calculation is
+
+        \\[c_i^+ = c_i - c + \\frac{1}{(K \\cdot lr)} \\cdot (x - y_i)\\]
+
+        where lr is the local learning rate.
+
+        Args:
+            local_steps (int): Number of local steps that were taken during local training (\\(K\\))
+            delta_model_weights (NDArrays): difference between the locally trained weights and the initial weights
+                prior to local training
+            delta_control_variates (NDArrays): difference between local (\\(c_i\\)) and server (\\(c\\)) control
+                variates \\(c_i - c\\).
+
+        Returns:
+            (NDArrays): Updated client control variates
+        """
         # coef = 1 / (K * eta_l)
         scaling_coefficient = 1 / (local_steps * self.learning_rate)
 
         # c_i^plus = c_i - c + 1/(K*lr) * (x - y_i)
-        updated_client_control_variates = [
+        return [
             delta_control_variate + scaling_coefficient * delta_model_weight
             for delta_control_variate, delta_model_weight in zip(delta_control_variates, delta_model_weights)
         ]
-        return updated_client_control_variates
 
     def get_parameter_exchanger(self, config: Config) -> ParameterExchanger:
         assert self.model is not None
         model_size = len(self.model.state_dict())
-        parameter_exchanger = FullParameterExchangerWithPacking(ParameterPackerWithControlVariates(model_size))
-        return parameter_exchanger
+        return FullParameterExchangerWithPacking(ParameterPackerWithControlVariates(model_size))
 
     def update_after_train(self, local_steps: int, loss_dict: dict[str, float], config: Config) -> None:
-        """
-        Called after training with the number of local_steps performed over the FL round and
-        the corresponding loss dictionary.
+        r"""
+        Called after training with the number of ``local_steps`` performed over the FL round and the corresponding
+        loss dictionary.
+
+        Args:
+            local_steps (int): Number of local steps that were taken during local training (\(K\))
+            loss_dict (dict[str, float]): dictionary of losses computed during training
+            config (Config): The config from the server.
         """
         self.update_control_variates(local_steps)
 
     def setup_client(self, config: Config) -> None:
         """
-        Set dataloaders, optimizers, parameter exchangers and other attributes derived from these.
-        Then set initialized attribute to True. Extends the basic client to extract the learning rate
-        from the optimizer and set the learning_rate attribute (used to compute updated control variates).
+        Set dataloaders, optimizers, parameter exchangers and other attributes derived from these. Then set
+        initialized attribute to True. Extends the basic client to extract the learning rate from the optimizer and
+        set the ``learning_rate`` attribute (used to compute updated control variates).
 
         Args:
             config (Config): The config from the server.
@@ -273,12 +295,6 @@ class ScaffoldClient(BasicClient):
 
 
 class DPScaffoldClient(ScaffoldClient, InstanceLevelDpClient):
-    """
-    Federated Learning client for Instance Level Differentially Private Scaffold strategy
-
-    Implemented as specified in https://arxiv.org/abs/2111.09278
-    """
-
     def __init__(
         self,
         data_path: Path,
@@ -290,6 +306,30 @@ class DPScaffoldClient(ScaffoldClient, InstanceLevelDpClient):
         progress_bar: bool = False,
         client_name: str | None = None,
     ) -> None:
+        """
+        Federated Learning client for Instance Level Differentially Private Scaffold strategy.
+
+        Implemented as specified in https://arxiv.org/abs/2111.09278
+
+        Args:
+            data_path (Path): path to the data to be used to load the data for client-side training.
+            metrics (Sequence[Metric]): Metrics to be computed based on the labels and predictions of the client model.
+            device (torch.device): Device indicator for where to send the model, batches, labels etc. Often "cpu" or
+                "cuda".
+            loss_meter_type (LossMeterType, optional): Type of meter used to track and compute the losses over
+                each batch. Defaults to ``LossMeterType.AVERAGE``.
+            checkpoint_and_state_module (ClientCheckpointAndStateModule | None, optional): A module meant to handle
+                both checkpointing and state saving. The module, and its underlying model and state checkpointing
+                components will determine when and how to do checkpointing during client-side training.
+                No checkpointing (state or model) is done if not provided. Defaults to None.
+            reporters (Sequence[BaseReporter] | None, optional): A sequence of FL4Health reporters which the client
+                should send data to. Defaults to None.
+            progress_bar (bool, optional): Whether or not to display a progress bar during client training and
+                validation. Uses ``tqdm``. Defaults to False.
+            client_name (str | None, optional): n optional client name that uniquely identifies a client.
+                If not passed, a hash is randomly generated. Client state will use this as part of its state file
+                name. Defaults to None.
+        """
         ScaffoldClient.__init__(
             self,
             data_path=data_path,
@@ -312,115 +352,4 @@ class DPScaffoldClient(ScaffoldClient, InstanceLevelDpClient):
             reporters=reporters,
             progress_bar=progress_bar,
             client_name=client_name,
-        )
-
-class DPScaffoldLoggingClient(DPScaffoldClient):
-    def __init__(
-        self,
-        data_path: Path,
-        metrics: Sequence[Metric],
-        device: torch.device,
-        client_id: str = uuid.uuid1(),
-        loss_meter_type: LossMeterType = LossMeterType.AVERAGE,
-        metric_meter_type: MetricMeterType = MetricMeterType.ACCUMULATION,
-        checkpointer: Optional[TorchCheckpointer] = None,
-        task_name: str = ''
-    ) -> None:
-        super().__init__(data_path=data_path, 
-                         metrics=metrics,
-                         device=device,
-                         loss_meter_type=loss_meter_type,
-                         metric_meter_type=metric_meter_type, 
-                         checkpointer=checkpointer)
-        
-        self.client_id = client_id
-
-        # Work around method to set task name.
-        self.set_task_name()
-        
-        metrics_dir = os.path.join(
-            os.path.dirname(checkpointer.best_checkpoint_path),
-            'metrics'
-        )
-
-        try:
-            os.makedirs(metrics_dir)
-        except FileExistsError:
-            pass
-
-        self.metrics_path = os.path.join(
-            metrics_dir,
-            f'client_{self.client_id}_metrics.json'
-        )
-
-        # will be set after model initialization
-        self.model_dim = None
-
-        with open(self.metrics_path, 'w+') as file:
-            json.dump({
-                'task_name': self.task_name,
-                'id': self.client_id,
-            },file)
-
-    def fit(self, parameters: NDArrays, config: Config) -> Tuple[NDArrays, int, Dict[str, Scalar]]:
-        local_epochs, local_steps, self.federated_round = self.process_config(config)
-
-        if not self.initialized:
-            self.setup_client(config)
-        
-        log(INFO, f'federated round {self.federated_round}')
-        if self.federated_round == 0:
-            self.start_time=timeit.default_timer()
-            with open(self.metrics_path, 'r') as file:
-                metrics_to_save = json.load(file)
-                metrics_to_save["privacy_settings"] = {"noise_multiplier": self.noise_multiplier}
-            with open(self.metrics_path, 'w') as file:
-                json.dump(metrics_to_save, file)
-                
-
-        self.set_parameters(parameters, config)
-        if local_epochs is not None:
-            log(INFO, 'Training by epochs')
-            loss_dict, metrics = self.train_by_epochs(local_epochs, self.federated_round)
-            local_steps = len(self.train_loader) * local_epochs  # total steps over training round
-        elif local_steps is not None:
-            log(INFO, 'Training by epochs')
-            loss_dict, metrics = self.train_by_steps(local_steps, self.federated_round)
-        else:
-            raise ValueError("Must specify either local_epochs or local_steps in the Config.")
-
-        # Update after train round (Used by Scaffold and DP-Scaffold Client to update control variates)
-        self.update_after_train(local_steps, loss_dict)
-
-        with open(self.metrics_path, 'r') as file:
-            metrics_to_save = json.load(file)
-            metrics_to_save['model_size'] = sum(p.numel() for p in self.model.parameters() if p.requires_grad)
-            metrics_to_save['current_round'] = self.federated_round
-
-            for key, value in metrics.items():
-                if key not in metrics_to_save:
-                    metrics_to_save[key] = [value]
-                else:
-                    metrics_to_save[key].append(value)
-
-            for key, value in loss_dict.items():
-                if key not in metrics_to_save:
-                    metrics_to_save[key] = [value]
-                else:
-                    metrics_to_save[key].append(value)
-
-            if 'time' not in metrics_to_save:
-                metrics_to_save['time'] = [timeit.default_timer()-self.start_time]
-            else:
-                metrics_to_save['time'].append(timeit.default_timer()-self.start_time)
-                
-        with open(self.metrics_path, 'w') as file:
-            json.dump(metrics_to_save, file)
-
-        # FitRes should contain local parameters, number of examples on client, and a dictionary holding metrics
-        # calculation results.
-        return (
-            self.get_parameters(config),
-            self.num_train_samples,
-            metrics,
         )

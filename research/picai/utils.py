@@ -1,13 +1,80 @@
+import os
 from enum import Enum
+from logging import ERROR, INFO
+from pathlib import Path
 from typing import Any
+
+import torch
+from flwr.common.logger import log
+
+
+class SimpleDictionaryCheckpointer:
+    def __init__(
+        self,
+        checkpoint_dir: Path,
+        checkpoint_name: str,
+    ) -> None:
+        """
+        A simple state checkpointer that saves and loads an object's attribute state (stored in a dictionary) to and
+        from a file.
+
+        Args:
+            checkpoint_dir (Path): Directory to which checkpoints are saved
+            checkpoint_name (str): Name of the checkpoint to be saved
+        """
+        self.checkpoint_dir = checkpoint_dir
+        self.checkpoint_name = checkpoint_name
+        self.checkpoint_path = os.path.join(self.checkpoint_dir, self.checkpoint_name)
+
+    def save_checkpoint(self, checkpoint_dict: dict[str, Any]) -> None:
+        """
+        Save ``checkpoint_dict`` to checkpoint path defined based on checkpointer dir and checkpoint name.
+
+        Args:
+            checkpoint_dict (dict[str, Any]): A dictionary with string keys and values of type Any representing the
+                state to be saved.
+
+        Raises:
+            e: Will throw an error if there is an issue saving the model. ``Torch.save`` seems to swallow errors in
+                this context, so we explicitly surface the error with a try/except.
+        """
+        try:
+            log(INFO, f"Saving the state as {self.checkpoint_path}")
+            torch.save(checkpoint_dict, self.checkpoint_path)
+        except Exception as e:
+            log(ERROR, f"Encountered the following error while saving the checkpoint: {e}")
+            raise e
+
+    def load_checkpoint(self) -> dict[str, Any]:
+        """
+        Load and return the checkpoint stored in ``checkpoint_dir`` under the  ``checkpoint_name`` if it exists. If
+        it does not exist, an assertion error will be thrown.
+
+        Returns:
+            (dict[str, Any]): A dictionary representing the checkpointed state, as loaded by ``torch.load``.
+        """
+        assert self.checkpoint_exists()
+        log(INFO, f"Loading state from checkpoint at {self.checkpoint_path}")
+
+        return torch.load(self.checkpoint_path, weights_only=False)
+
+    def checkpoint_exists(self) -> bool:
+        """
+        Check if a checkpoint exists at the ``checkpoint_path`` constructed as ``checkpoint_dir`` +
+        ``checkpoint_name`` during initialization.
+
+        Returns:
+            (bool): True if checkpoint exists, otherwise false.
+        """
+        return os.path.exists(self.checkpoint_path)
 
 
 class MultiAttributeEnum(Enum):
     def __init__(self, attributes: Any) -> None:
         """
-        A subclass of Enum that allows members to have multiple attributes.
-        Members can be defined by either dictionaries or lists. The attributes
-        of the members must also be defined in the subclass to avoid mypy issues
+        A subclass of Enum that allows members to have multiple attributes. Members can be defined by either
+        dictionaries or lists. The attributes of the members must also be defined in the subclass to avoid mypy issues.
+
         Example Usage:
             Animals(MultiAttributeEnum):
                 # Define Attributes
@@ -21,7 +88,7 @@ class MultiAttributeEnum(Enum):
         By default the main attribute is the first value in the dictionary. So
         for the above example:
 
-        >>> Animals('Canis Lupus Familiaris')
+        >>> Animals("Canis Lupus Familiaris")
         Animals.Dog
 
         The main attribute can be changed by overriding
@@ -64,7 +131,7 @@ class MultiAttributeEnum(Enum):
             for key, value in zip(attribute_keys, attributes):
                 setattr(self, key, value)
 
-        # Creat attributes that will be assigned for each member separately
+        # Create attributes that will be assigned for each member separately
         self.attribute_keys: list[str]
         self.attribute_values: list[Any]
 
@@ -99,23 +166,27 @@ class MultiAttributeEnum(Enum):
 
     def keys(self) -> list[str]:
         """
+        Gets the names of the enum attributes.
+
         Returns:
-            list[str]: a list containing the names of the attributes for this member
+            (list[str]): a list containing the names of the attributes for this member
         """
         return self.attribute_keys  # These are set in __new__ for each member
 
     def values(self) -> list[Any]:
         """
+        Gets enum values.
+
         Returns:
-            list[Any]: A list of the attribute values for this member
+            (list[Any]): A list of the attribute values for this member
         """
         return self.attribute_values
 
     def get_main_value(self, attributes: Any) -> Any:
         """
-        Returns the main attribute value given a member's attributes. Whatever
-        is returned is what will be used to identify the member when calling
-        the class. The main value can be accessed using member.value
+        Returns the main attribute value given a member's attributes. Whatever is returned is what will be used to
+        identify the member when calling the class. The main value can be accessed using member.value.
+
         Example:
             Animals(MultiAttributeEnum):
                 # Define Attributes
@@ -141,12 +212,13 @@ class MultiAttributeEnum(Enum):
             attributes (Any): The attributes used to define the members
 
         Returns:
-            Any: _description_
+            (Any): The main attribute value given a member's attributes.
         """
         if isinstance(attributes, dict):
             return list(attributes.values())[0]
-        elif isinstance(attributes, list):
+        if isinstance(attributes, list):
             return attributes[0]
+        raise ValueError("attributes has an unrecognized type")
 
     def get_attribute_keys(self, attributes: list) -> list[str]:
         raise NotImplementedError(

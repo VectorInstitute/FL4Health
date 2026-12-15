@@ -1,8 +1,29 @@
+from typing import cast
+
 import torch
-import torch.nn as nn
 import torch.nn.functional as F
+from torch import nn
 
 from fl4health.model_bases.parallel_split_models import ParallelFeatureJoinMode, ParallelSplitHeadModule
+
+
+class Net(nn.Module):
+    def __init__(self) -> None:
+        super().__init__()
+        self.conv1 = nn.Conv2d(3, 6, 5)
+        self.pool = nn.MaxPool2d(2, 2)
+        self.conv2 = nn.Conv2d(6, 16, 5)
+        self.fc1 = nn.Linear(16 * 5 * 5, 120)
+        self.fc2 = nn.Linear(120, 84)
+        self.fc3 = nn.Linear(84, 10)
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        x = self.pool(F.relu(self.conv1(x)))
+        x = self.pool(F.relu(self.conv2(x)))
+        x = x.view(-1, 16 * 5 * 5)
+        x = F.relu(self.fc1(x))
+        x = F.relu(self.fc2(x))
+        return self.fc3(x)
 
 
 class LinearModel(nn.Module):
@@ -13,10 +34,10 @@ class LinearModel(nn.Module):
 
 
 class SingleLayerWithSeed(nn.Module):
-    def __init__(self, seed: int = 42) -> None:
+    def __init__(self, seed: int = 42, output_size: int = 2) -> None:
         super().__init__()
         torch.manual_seed(seed)
-        self.linear = nn.Linear(100, 2, bias=False)
+        self.linear = nn.Linear(100, output_size, bias=False)
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         return self.linear(x)
@@ -34,7 +55,7 @@ class ToyConvNet(nn.Module):
             self.bn1 = nn.BatchNorm1d(10)
 
 
-class ToyConvNet_2(nn.Module):
+class ToyConvNet2(nn.Module):
     def __init__(self, include_bn: bool = False) -> None:
         super().__init__()
         self.conv1 = nn.Conv2d(1, 8, 5, bias=False)
@@ -58,8 +79,7 @@ class SmallCnn(nn.Module):
         x = self.pool(F.relu(self.conv1(x)))
         x = self.pool(F.relu(self.conv2(x)))
         x = x.view(-1, 16 * 4 * 4)
-        x = F.relu(self.fc1(x))
-        return x
+        return F.relu(self.fc1(x))
 
 
 class HierarchicalCnn(nn.Module):
@@ -105,21 +125,28 @@ class HierarchicalCnn(nn.Module):
         )
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
-        x = self.h1_layer1["h2_layer1"]["conv"](x)
-        x = self.h1_layer1["h2_layer1"]["pool"](x)
-        x = self.h1_layer1["h2_layer2"]["conv"](x)
-        x = self.h1_layer1["h2_layer2"]["pool"](x)
+        # Unfortunately, mypy doesn't recognize that ModuleDict can be nested. So we're forced to cast
+        h1_layer_1_h2_layer_1: nn.ModuleDict = cast(nn.ModuleDict, self.h1_layer1["h2_layer1"])
+        h1_layer_1_h2_layer_2: nn.ModuleDict = cast(nn.ModuleDict, self.h1_layer1["h2_layer2"])
 
-        x = self.h1_layer2["h2_layer1"]["conv"](x)
-        x = self.h1_layer2["h2_layer1"]["pool"](x)
-        x = self.h1_layer2["h2_layer2"]["conv"](x)
-        x = self.h1_layer2["h2_layer2"]["pool"](x)
+        x = h1_layer_1_h2_layer_1["conv"](x)
+        x = h1_layer_1_h2_layer_1["pool"](x)
+        x = h1_layer_1_h2_layer_2["conv"](x)
+        x = h1_layer_1_h2_layer_2["pool"](x)
+
+        # Unfortunately, mypy doesn't recognize that ModuleDict can be nested. So we're forced to cast
+        h1_layer_2_h2_layer_1: nn.ModuleDict = cast(nn.ModuleDict, self.h1_layer2["h2_layer1"])
+        h1_layer_2_h2_layer_2: nn.ModuleDict = cast(nn.ModuleDict, self.h1_layer2["h2_layer2"])
+
+        x = h1_layer_2_h2_layer_1["conv"](x)
+        x = h1_layer_2_h2_layer_1["pool"](x)
+        x = h1_layer_2_h2_layer_2["conv"](x)
+        x = h1_layer_2_h2_layer_2["pool"](x)
 
         x = torch.flatten(x, 1)
         x = self.classifier["fc"](x)
-        x = self.classifier["relu"](x)
 
-        return x
+        return self.classifier["relu"](x)
 
 
 class FeatureCnn(nn.Module):
@@ -134,8 +161,7 @@ class FeatureCnn(nn.Module):
         x = self.pool(F.relu(self.conv2(x)))
         x = x.view(-1, 16 * 4 * 4)
         x = F.relu(x)
-        x = x.flatten(start_dim=1)
-        return x
+        return x.flatten(start_dim=1)
 
 
 class HeadCnn(nn.Module):
@@ -144,8 +170,7 @@ class HeadCnn(nn.Module):
         self.fc1 = nn.Linear(16 * 4 * 4, 32)
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
-        x = self.fc1(x)
-        return x
+        return self.fc1(x)
 
 
 class FendaHeadCnn(ParallelSplitHeadModule):
@@ -158,8 +183,7 @@ class FendaHeadCnn(ParallelSplitHeadModule):
         return torch.concat([local_x, global_x], dim=1)
 
     def head_forward(self, x: torch.Tensor) -> torch.Tensor:
-        x = F.relu(self.fc1(x))
-        return x
+        return F.relu(self.fc1(x))
 
 
 class LinearTransform(nn.Module):
@@ -171,9 +195,19 @@ class LinearTransform(nn.Module):
         return self.linear(x)
 
 
+class LinearPredictionHead(nn.Module):
+    def __init__(self) -> None:
+        super().__init__()
+        self.linear = nn.Linear(3, 2, bias=False)
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        return self.linear(x)
+
+
 class UNet3D(nn.Module):
     """
-    https://pypi.org/project/unet/0.7.7/
+    https://pypi.org/project/unet/0.7.7/.
+
     PyTorch implementation of 2D and 3D U-Net (unet 0.7.7)
     License: MIT License (MIT license)
     Author: Fernando Perez-Garcia
@@ -226,10 +260,7 @@ class UNet3D(nn.Module):
 
         # Bottom (last encoding block)
         in_channels = self.encoder.out_channels
-        if dimensions == 2:
-            out_channels_first = 2 * in_channels
-        else:
-            out_channels_first = in_channels
+        out_channels_first = 2 * in_channels if dimensions == 2 else in_channels
 
         self.bottom_block = EncodingBlock(
             in_channels,
@@ -289,8 +320,7 @@ class UNet3D(nn.Module):
         if self.monte_carlo_layer is not None:
             x = self.monte_carlo_layer(x)
         x = self.classifier(x)
-        x = F.softmax(x, dim=self.CHANNELS_DIMENSION)
-        return x
+        return F.softmax(x, dim=self.CHANNELS_DIMENSION)
 
 
 # Conv
@@ -512,24 +542,21 @@ class DecodingBlock(nn.Module):
         # If skip_connection is 10, 20, 30 and x is (6, 14, 12)
         # Then pad will be (-2, -2, -3, -3, -9, -9)
         pad = -torch.stack((half_crop, half_crop)).t().flatten()
-        skip_connection = F.pad(skip_connection, pad.tolist())
-        return skip_connection
+        return F.pad(skip_connection, pad.tolist())
 
 
 def get_upsampling_layer(upsampling_type: str) -> nn.Upsample:
     if upsampling_type not in UPSAMPLING_MODES:
-        message = 'Upsampling type is "{}"' " but should be one of the following: {}"
+        message = 'Upsampling type is "{}" but should be one of the following: {}'
         message = message.format(upsampling_type, UPSAMPLING_MODES)
         raise ValueError(message)
-    upsample = nn.Upsample(scale_factor=2, mode=upsampling_type, align_corners=False)
-    return upsample
+    return nn.Upsample(scale_factor=2, mode=upsampling_type, align_corners=False)
 
 
 def get_conv_transpose_layer(dimensions: int, in_channels: int, out_channels: int) -> nn.Module:
     class_name = "ConvTranspose{}d".format(dimensions)
     conv_class = getattr(nn, class_name)
-    conv_layer = conv_class(in_channels, out_channels, kernel_size=2, stride=2)
-    return conv_layer
+    return conv_class(in_channels, out_channels, kernel_size=2, stride=2)
 
 
 def fix_upsampling_type(upsampling_type: str, dimensions: int) -> str:
@@ -602,7 +629,7 @@ class Encoder(nn.Module):
 
     @property
     def out_channels(self) -> int:
-        return self.encoding_blocks[-1].out_channels
+        return self.encoding_blocks[-1].out_channels  # type: ignore
 
 
 class EncodingBlock(nn.Module):
@@ -690,10 +717,9 @@ class EncodingBlock(nn.Module):
             x = self.conv2(x)
         if self.downsample is None:
             return x
-        else:
-            skip_connection = x
-            x = self.downsample(x)
-            return x, skip_connection
+        skip_connection = x
+        x = self.downsample(x)
+        return x, skip_connection
 
     @property
     def out_channels(self) -> int:
@@ -773,8 +799,7 @@ class MnistNetWithBnAndFrozen(nn.Module):
         x = self.pool(F.relu(self.conv2(x)))
         x = self.bn(x)
         x = x.view(-1, 16 * 4 * 4)
-        x = F.relu(self.fc1(x))
-        return x
+        return F.relu(self.fc1(x))
 
 
 class CompositeConvNet(nn.Module):
@@ -815,9 +840,7 @@ class CompositeConvNet(nn.Module):
         x_flat = torch.cat([x1d.flatten(1), x2d.flatten(1), x3d.flatten(1)], dim=1)
         x_flat = self.linear(x_flat)
 
-        x_flat = self.layer_norm(x_flat)
-
-        return x_flat
+        return self.layer_norm(x_flat)
 
 
 class ModelWrapper(nn.Module):

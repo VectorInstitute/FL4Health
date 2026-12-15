@@ -1,6 +1,6 @@
 import torch
-import torch.nn as nn
 import torch.nn.functional as F
+from torch import nn
 
 
 class Net(nn.Module):
@@ -19,8 +19,7 @@ class Net(nn.Module):
         x = x.view(-1, 16 * 5 * 5)
         x = F.relu(self.fc1(x))
         x = F.relu(self.fc2(x))
-        x = self.fc3(x)
-        return x
+        return self.fc3(x)
 
 
 class MnistNet(nn.Module):
@@ -37,8 +36,7 @@ class MnistNet(nn.Module):
         x = self.pool(F.relu(self.conv2(x)))
         x = x.view(-1, 16 * 4 * 4)
         x = F.relu(self.fc1(x))
-        x = F.relu(self.fc2(x))
-        return x
+        return F.relu(self.fc2(x))
 
 
 class MnistNetWithBnAndFrozen(nn.Module):
@@ -62,8 +60,7 @@ class MnistNetWithBnAndFrozen(nn.Module):
         x = self.bn(x)
         x = x.view(-1, 16 * 4 * 4)
         x = F.relu(self.fc1(x))
-        x = F.relu(self.fc2(x))
-        return x
+        return F.relu(self.fc2(x))
 
 
 class SkinCancerNet(nn.Module):
@@ -85,15 +82,15 @@ class SkinCancerNet(nn.Module):
         x = self.bn(x)
         x = x.view(-1, 16 * 61 * 61)
         x = F.relu(self.fc1(x))
-        x = self.fc2(x)
-        return x
+        return self.fc2(x)
+
 
 class FEMnistNet(nn.Module):
     def __init__(self) -> None:
         super().__init__()
         self.conv1 = nn.Conv2d(1, 32, kernel_size=3, padding=0)  # -> 32×26×26
-        self.pool = nn.MaxPool2d(2, 2)                           # -> 32×13×13
-        self.conv2 = nn.Conv2d(32, 64, kernel_size=3, padding=0) # -> 64×11×11
+        self.pool = nn.MaxPool2d(2, 2)  # -> 32×13×13
+        self.conv2 = nn.Conv2d(32, 64, kernel_size=3, padding=0)  # -> 64×11×11
         self.dropout1 = nn.Dropout(p=0.25)
 
         self.fc1 = nn.Linear(64 * 11 * 11, 128)
@@ -109,5 +106,4 @@ class FEMnistNet(nn.Module):
         x = x.view(x.size(0), -1)
         x = F.relu(self.fc1(x))
         x = self.dropout2(x)
-        x = self.fc2(x)
-        return x
+        return self.fc2(x)

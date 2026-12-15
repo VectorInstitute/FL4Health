@@ -4,19 +4,20 @@ from pathlib import Path
 
 import flwr as fl
 import torch
-import torch.nn as nn
-import torchvision.transforms as transforms
 from flwr.common.typing import Config
+from torch import nn
 from torch.nn.modules.loss import _Loss
 from torch.optim import Optimizer
 from torch.utils.data import DataLoader
+from torchvision import transforms
 
 from examples.models.mnist_model import MnistNet
 from fl4health.clients.basic_client import BasicClient
+from fl4health.metrics import Accuracy
+from fl4health.metrics.base_metrics import Metric
 from fl4health.preprocessing.autoencoders.dim_reduction import CvaeFixedConditionProcessor
 from fl4health.utils.config import narrow_dict_type
 from fl4health.utils.load_data import ToNumpy, load_mnist_data
-from fl4health.utils.metrics import Accuracy, Metric
 from fl4health.utils.random import set_all_random_seeds
 from fl4health.utils.sampler import DirichletLabelBasedSampler
 

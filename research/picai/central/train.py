@@ -3,7 +3,8 @@ import argparse
 import torch
 from torchmetrics.classification import MultilabelAveragePrecision
 
-from fl4health.utils.metrics import MetricManager, TorchMetric
+from fl4health.metrics import TorchMetric
+from fl4health.metrics.metric_managers import MetricManager
 from research.picai.data.data_utils import get_dataloader, get_img_and_seg_paths, get_img_transform, get_seg_transform
 from research.picai.losses import FocalLoss
 from research.picai.model_utils import get_model
@@ -36,7 +37,7 @@ def main() -> None:
     args = parser.parse_args()
     device = torch.device("cuda") if torch.cuda.is_available() else torch.device("cpu")
 
-    # Initialize dataloaders, model, loss and optimizer to creater trainer
+    # Initialize dataloaders, model, loss and optimizer to create trainer
     train_img_paths, train_seg_paths, train_class_proportions = get_img_and_seg_paths(
         args.overviews_dir, fold_id=args.fold, train=True
     )

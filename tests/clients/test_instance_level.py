@@ -3,19 +3,19 @@ from pathlib import Path
 
 import pytest
 import torch
-import torch.nn as nn
 from flwr.common.typing import Config
 from opacus.grad_sample.grad_sample_module import GradSampleModule
 from opacus.optimizers.optimizer import DPOptimizer
+from torch import nn
 from torch.optim import Optimizer
 from torch.utils.data import DataLoader
 
-from examples.models.cnn_model import MnistNetWithBnAndFrozen, Net
 from fl4health.clients.scaffold_client import InstanceLevelDpClient
+from fl4health.metrics import Accuracy
 from fl4health.utils.dataset import BaseDataset
-from fl4health.utils.metrics import Accuracy
 from fl4health.utils.privacy_utilities import privacy_validate_and_fix_modules
 from tests.clients.fixtures import get_client  # noqa
+from tests.test_utils.models_for_test import MnistNetWithBnAndFrozen, Net
 
 
 class DummyDataset(BaseDataset):

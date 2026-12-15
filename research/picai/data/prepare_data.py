@@ -19,6 +19,7 @@ from research.picai.data.preprocessing import (
     preprocess,
 )
 
+
 DEFAULT_TRANSFORMS = [
     ResampleSpacing(),
     CentreCropAndOrPad(),
@@ -38,7 +39,7 @@ def get_labels(paths_for_each_sample: Sequence[tuple[Sequence[Path], Path]]) -> 
             is tuple where the first entry is a list of scan paths and the second in the annotation path.
 
     Returns:
-        Sequence[float]: The label for each of the samples.
+        (Sequence[float]): The label for each of the samples.
     """
     _, annotation_paths = zip(*paths_for_each_sample)
     case_labels = []
@@ -57,8 +58,8 @@ def filter_split_on_subject_id(
     train: bool,
 ) -> dict[str, Sequence[float] | Sequence[str]]:
     """
-    Filters the scan_annotation_label_list to only include samples with a subject_id apart of split.
-    Returns Dict with image paths, label paths and case labels
+    Filters the scan_annotation_label_list to only include samples with a subject_id apart of split. Returns Dict with
+    image paths, label paths and case labels.
 
     Args:
         scan_annotation_label_list (Sequence[tuple[list[str], str, float]]): A sequence where each member
@@ -69,14 +70,14 @@ def filter_split_on_subject_id(
         train (bool): Whether to use the train or the test split.
 
     Returns:
-        dict[str, Sequence[float] | Sequence[str]]: A Dict containing image_paths, label_paths
+        (dict[str, Sequence[float] | Sequence[str]]): A Dict containing image_paths, label_paths
             and case_label for each sample part of the split.
     """
     train_or_val_string = "train" if train else "val"
     filtered_scan_annotation_label_list: Sequence[tuple[Sequence[str], str, float]] = [
         (scan_paths, annotation_path, label)
         for (scan_paths, annotation_path, label) in scan_annotation_label_list
-        if any([subject_id in annotation_path for subject_id in split[train_or_val_string]])
+        if any(subject_id in annotation_path for subject_id in split[train_or_val_string])
     ]
     labeled_data: dict[str, Sequence[float] | Sequence[str]] = {}
     labeled_data["image_paths"], labeled_data["label_paths"], labeled_data["case_label"] = zip(
@@ -166,21 +167,21 @@ def prepare_data(
         annotation_read_dir (Path): The path to read the annotations from. Should be a flat directory with all
             annotation files.
         scans_write_dir (Path): The path to write the scans to. All scans are written into same directory.
-        annotation_write_dir (Path): The path to write the annotations to.
-            All annotations are written into same directory.
-        overviews_write_dir (Path): The path where the dataset json files are located. For each split 1-5,
+        annotation_write_dir (Path): The path to write the annotations to. All annotations are written into same
+            directory.
+        overview_write_dir (Path): The path where the dataset json files are located. For each split 1-5,
             there is a train and validation file with scan paths, label paths and case labels.
-        size (tuple[int, int, int] | None): Desired dimensions of preprocessed scans in voxels.
-            Triplet of the form: Depth x Height x Width.
-        physical_size (tuple[float, float, float] | None): Desired dimensions of preprocessed scans in mm.
-            Simply the product of the number of voxels by the spacing along a particular
-            dimension: Triplet of the form: Depth x Height x Width.
-        spacing (tuple[float, float, float] | None): Desired spacing of preprocessed scans in in mm/voxel.
-            Triplet of the form: Depth x Height x Width.
-        scan_extension (str): The expected extension of scan file paths.
-        annotation_extension (str): The expected extension of annotation file paths.
-        num_threads (str): The number of threads to use during preprocessing.
-        splits_path (Path | None): The path to the file containing the splits.
+        size (tuple[int, int, int] | None, optional): Desired dimensions of preprocessed scans in voxels.
+            Triplet of the form: Depth x Height x Width. Defaults to None.
+        physical_size (tuple[float, float, float] | None, optional): Desired dimensions of preprocessed scans in mm.
+            Simply the product of the number of voxels by the spacing along a particular dimension: Triplet of the
+            form: Depth x Height x Width. Defaults to None.
+        spacing (tuple[float, float, float] | None, optional): Desired spacing of preprocessed scans in in mm/voxel.
+            Triplet of the form: Depth x Height x Width. Defaults to None.
+        scan_extension (str, optional): The expected extension of scan file paths. Defaults to "mha".
+        annotation_extension (str, optional): The expected extension of annotation file paths. Defaults to ".nii.gz".
+        num_threads (int, optional): The number of threads to use during preprocessing. Defaults to 4.
+        splits_path (Path | None, optional): The path to the file containing the splits. Defaults to None.
     """
     settings = PreprocessingSettings(
         scans_write_dir,
@@ -279,9 +280,8 @@ def main() -> None:
         raise ValueError("Argument size must have length 3")
     size = (int(args.size[0]), int(args.size[1]), int(args.size[2])) if args.size else None
 
-    if args.physical_size is not None:
-        if len(args.physical_size) != 3:
-            raise ValueError("Argument physical_size must have length 3")
+    if args.physical_size is not None and len(args.physical_size) != 3:
+        raise ValueError("Argument physical_size must have length 3")
     physical_size = (
         (float(args.physical_size[0]), float(args.physical_size[1]), float(args.physical_size[2]))
         if args.physical_size

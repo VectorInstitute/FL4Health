@@ -15,6 +15,7 @@ from flwr.common.logger import log
 
 from research.picai.fl_nnunet.nnunet_utils import NnunetConfig
 
+
 with warnings.catch_warnings():
     # We get a bunch of scipy deprecation warnings from these packages
     # Curiously this only happens if flwr is imported first
@@ -36,40 +37,34 @@ def yaml_join(loader: yaml.Loader, node: yaml.SequenceNode) -> str:
 
 def get_predictor(ckpt_list: list[str], nnunet_config: str, dataset_json: dict, plans: dict) -> nnUNetPredictor:
     """
-    Returns an initialized nnUNetPredictor for a set of nnunet models with the
-    same config and architecture
+    Returns an initialized nnUNetPredictor for a set of nnunet models with the same config and architecture.
 
     Args:
-        ckpt_list (list[str]): A list containing the paths to the checkpoint
-            files for the nnunet models
-        nnunet_config (str): The nnunet config of the the models specific in
-            ckpt_list.
-        dataset_json (dict): The dataset json dict that specifies the label
-            structure for all the models. The dataset json for the training set
-            will suffice
-        plans (dict): The nnunet plans used for the models during training.
-            Contains important information about data preprocessing.
+        ckpt_list (list[str]): A list containing the paths to the checkpoint files for the nnunet models
+        nnunet_config (str): The nnunet config of the the models specific in ckpt_list.
+        dataset_json (dict): The dataset json dict that specifies the label structure for all the models. The dataset
+            json for the training set will suffice
+        plans (dict): The nnunet plans used for the models during training. Contains important information about data
+            preprocessing.
 
     Returns:
-        nUNetPredictor: An nnUNetPredictor class for the set
-            of models specified by the ckpt_list.
+        (nUNetPredictor): An ``nnUNetPredictor`` class for the set of models specified by the ckpt_list.
     """
 
     # Helper function to make code cleaner
     def check_for_ckpt_info(model: dict) -> tuple[str, bool]:
         """
-        Checks model dict for trainer name and inference_allowed_mirroring_axes
+        Checks model dict for trainer name and ``inference_allowed_mirroring_axes``.
 
         Returns:
-            tuple[str | None, bool]: Tuple with elements trainer_name and
-                inference_allowed_mirroring_axes. Defaults to
-                ('nnUNetTrainer, False)
+            (tuple[str | None, bool]): Tuple with elements ``trainer_name`` and `inference_allowed_mirroring_axes`.
+                Defaults to ("nnUNetTrainer", False).
         """
         trainer_name = "nnUNetTrainer"
         inference_allowed_mirror_axes = False
-        if "trainer_name" in model.keys():
+        if "trainer_name" in model:
             trainer_name = model["trainer_name"]
-        if "inference_allowed_mirroring_axes" in model.keys():
+        if "inference_allowed_mirroring_axes" in model:
             inference_allowed_mirror_axes = model["inference_allowed_mirroring_axes"]
 
         return trainer_name, inference_allowed_mirror_axes
@@ -87,13 +82,17 @@ def get_predictor(ckpt_list: list[str], nnunet_config: str, dataset_json: dict, 
                 folds = predictor.auto_detect_available_folds(ckpt, "checkpoint_best.pth")
             for fold in folds:
                 f = int(fold) if fold != "all" else fold
-                model = torch.load(join(ckpt, f"fold_{f}", "checkpoint_best.pth"), map_location=torch.device("cpu"))
+                model = torch.load(
+                    join(ckpt, f"fold_{f}", "checkpoint_best.pth"),
+                    map_location=torch.device("cpu"),
+                    weights_only=False,
+                )
                 # nnunet saves their models as dicts always
                 parameters.append(model["network_weights"])
                 trainer_name, mirror_axes = check_for_ckpt_info(model)
 
         else:
-            model = torch.load(ckpt, map_location=torch.device("cpu"))
+            model = torch.load(ckpt, map_location=torch.device("cpu"), weights_only=False)
             if isinstance(model, dict):
                 parameters.append(model["network_weights"])
                 # Check to see if we can get additional info from checkpoint
@@ -139,45 +138,34 @@ def predict(
     verbose: bool = True,
 ) -> None:
     """
-    Uses multiprocessing to quickly do model inference for a single model, a
-    group of models with the same nnunet config or an ensemble of different
-    nnunet configs each with one or more models.
+    Uses multiprocessing to quickly do model inference for a single model, a group of models with the same nnunet
+    config or an ensemble of different nnunet configs each with one or more models.
 
     Args:
-        config_path (str): Path to a yaml config file. The three required keys
-            are plans, dataset_json and one or more nnunet_configs (eg. 2d,
-            3d_fullres etc.). The nnunet config keys should contain a list of
-            paths. If the path points to a file it should be a model
-            checkpoint. The model checkpoints can be dicts with the
-            'network_weights' key or nn.Modules. If the path points to a
-            directory it should be an nnunet results folder for a particular
-            dataset-config-trainer combo. The plans key should be the path to
-            the nnunet model plans json file. The dataset_json key should be
-            the path to the dataset json of one of the training datasets. Or
-            create a new json yourself with the 'label' and 'file_ending' keys
-            and their corresponding values as specified by nnunet. A !join
-            constructor that maps to os.path.join has been defined when
-            loading the config to allow the user to make their configs more
-            readable. Eg.
-                    base_path: &base_path /home/user/data
-                    dataset_json: !join [*base_path, 'PICAI', 'dataset.json']
-        input_folder (str): Path to the folder containing the raw input data
-            that has not been processed by nnunet yet. File names must follow the
-            nnunet convention where each channel modality is stored as a
-            separate file.File names should be case-identifier_0000 where 0000
-            is a 4 digit integer representing the channel/modality of the
-            image. All cases must have the same number of channels N numbered
-            from 0 to N.
-        output_folder (str): Path to save the predicted probabilities and
-            predicted annotations. Each will be stored in a separate
-            subdirectory. Probabilities will be stored as .npz files.
-            The NPZ file object will have the key 'probabilities'. The
-            predicted annotations will be saved as the original input image
-            file format
-        probs_folder_name (str): What to name the folder within the
-            output folder that the probabilities will be stored in
-        annotations_folder_name (str): What to name the folder within the
-            output folder that the predicted annotations will be stored in
+        config_path (str): Path to a yaml config file. The three required keys are plans, dataset_json and one or
+            more nnunet_configs (e.g. 2d, 3d_fullres etc.). The nnunet config keys should contain a list of paths. If
+            the path points to a file it should be a model checkpoint. The model checkpoints can be dicts with the
+            'network_weights' key or nn.Modules. If the path points to a directory it should be an nnunet results
+            folder for a particular dataset-config-trainer combo. The plans key should be the path to the nnunet
+            model plans json file. The dataset_json key should be the path to the dataset json of one of the training
+            datasets. Or create a new json yourself with the 'label' and 'file_ending' keys and their corresponding
+            values as specified by nnunet. A !join constructor that maps to os.path.join has been defined when loading
+            the config to allow the user to make their configs more readable. Eg.
+                base_path: &base_path /home/user/data
+                dataset_json: !join [*base_path, 'PICAI', 'dataset.json']
+        input_folder (str): Path to the folder containing the raw input data that has not been processed by nnunet
+            yet. File names must follow the nnunet convention where each channel modality is stored as a separate file.
+            File names should be case-identifier_0000 where 0000 is a 4 digit integer representing the
+            channel/modality of the image. All cases must have the same number of channels N numbered from 0 to N.
+        output_folder (str): Path to save the predicted probabilities and predicted annotations. Each will be stored
+            in a separate subdirectory. Probabilities will be stored as .npz files. The NPZ file object will have the
+            key 'probabilities'. The predicted annotations will be saved as the original input image file format
+        probs_folder_name (str, optional): What to name the folder within the output folder that the probabilities
+            will be stored in. Defaults to "predicted_probability_maps".
+        annotations_folder_name (str, optional): What to name the folder within the output folder that the predicted
+            annotations will be stored in. Defaults to "predicted_annotations".
+        verbose (bool, optional): Setting this to false will limit the amount of logging produced by this function.
+            Defaults to True.
     """
     # Note: I should split output folder into two separate paths for model outputs
     t_start = time.time()
@@ -187,9 +175,12 @@ def predict(
     yml_loader.add_constructor("!join", yaml_join)
 
     # Load config and nnunet required dicts
-    config = yaml.load(open(config_path, "r"), Loader=yml_loader)
-    dataset_json = json.load(open(config["dataset_json"], "r"))
-    plans = json.load(open(config["plans"], "r"))
+    with open(config_path, "r") as f:
+        config = yaml.load(f, Loader=yml_loader)
+    with open(config["dataset_json"], "r") as f:
+        dataset_json = json.load(f)
+    with open(config["plans"], "r") as f:
+        plans = json.load(f)
 
     # Get case identifiers
     input_files = create_lists_from_splitted_dataset_folder(
@@ -201,7 +192,7 @@ def predict(
     # Model inference
     model_count = 0
     cfg_folders = []
-    for i, key in enumerate(config.keys()):
+    for key in config:
         if key in [cfg.value for cfg in NnunetConfig]:
             # Get predictor for config
             predictor = get_predictor(
@@ -228,7 +219,7 @@ def predict(
             # Logging
             secs = time.time() - t
             if verbose:
-                log(INFO, f"Inference complete: {secs:.1f}s total, {secs/(num_samples*n_models):.1f}s/case")
+                log(INFO, f"Inference complete: {secs:.1f}s total, {secs / (num_samples * n_models):.1f}s/case")
                 log(INFO, "")
 
     # Now we need to ensemble the predictions from each config
@@ -244,7 +235,7 @@ def predict(
     )
     secs = time.time() - t
     if verbose:
-        log(INFO, f"Ensembling complete in {secs:.1f}s, {secs/num_samples:.1f}s/case")
+        log(INFO, f"Ensembling complete in {secs:.1f}s, {secs / num_samples:.1f}s/case")
         log(INFO, "")
 
     if verbose:
@@ -253,14 +244,16 @@ def predict(
 
     # Copy some metadata files into the output directory
     config_name = basename(config_path)
-    yaml.dump(config, open(join(output_folder, config_name), "w"), sort_keys=False, indent=4)
+    with open(join(output_folder, config_name), "w") as f:
+        yaml.dump(config, f, sort_keys=False, indent=4)
 
     shutil.copy(  # Data properties should be the same for all input images
         src=join(cfg_folders[0], case_identifiers[0] + ".pkl"), dst=join(output_folder, "data_properties.pkl")
     )
 
     plans_name = basename(config["plans"])
-    json.dump(plans, open(join(output_folder, plans_name), "w"), indent=4, sort_keys=False)
+    with open(join(output_folder, plans_name), "w") as f:
+        json.dump(plans, f, indent=4, sort_keys=False)
 
     os.replace(join(output_folder, annotations_folder_name, "dataset.json"), join(output_folder, "dataset.json"))
 
@@ -291,13 +284,13 @@ def predict(
     if verbose:
         log(
             INFO,
-            (f"Finished running inference with {model_count} models on " f"{num_samples} cases."),
+            (f"Finished running inference with {model_count} models on {num_samples} cases."),
         )
         log(INFO, f"\tNum Cases: {num_samples}")
         log(INFO, f"\tNum Classes: {shape[0]}")
         log(INFO, f"\tSpatial Dimensions {shape[1:]}")
         secs = time.time() - t_start
-        log(INFO, f"Total Time: {secs:.1f}s ({secs/num_samples:.1f}s/case)")
+        log(INFO, f"Total Time: {secs:.1f}s ({secs / num_samples:.1f}s/case)")
 
 
 def main() -> None:
@@ -318,7 +311,7 @@ def main() -> None:
         required=True,
         type=str,
         help="""Path to a yaml config file. The three required keys
-            are plans, dataset_json and one or more nnunet_configs (eg. 2d,
+            are plans, dataset_json and one or more nnunet_configs (e.g. 2d,
             3d_fullres etc.). The nnunet config keys should contain a list of
             paths. If the path points to a file it should be a model
             checkpoint. The model checkpoints can be dicts with the

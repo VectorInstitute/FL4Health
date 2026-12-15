@@ -29,7 +29,7 @@ class TabularFeatureAlignmentServer(FlServer):
         self,
         client_manager: ClientManager,
         config: Config,
-        initialize_parameters: Callable[..., Parameters],
+        initialize_parameters: Callable[[int, int], Parameters],
         strategy: BasicFedAvg,
         tabular_features_source_of_truth: TabularFeaturesInfoEncoder | None = None,
         reporters: Sequence[BaseReporter] | None = None,
@@ -46,21 +46,21 @@ class TabularFeatureAlignmentServer(FlServer):
                 they are to be sampled at all.
             config (Config): This should be the configuration that was used to setup the federated alignment.
                 In most cases it should be the "source of truth" for how FL alignment should proceed.
-                NOTE: This config is DISTINCT from the Flwr server config, which is extremely minimal.
-            strategy (Strategy | None, optional): The aggregation strategy to be used by the server to handle.
+
+                **NOTE**: This config is **DISTINCT** from the Flwr server config, which is extremely minimal.
+            initialize_parameters (Callable[[int, int], Parameters]): Function used to initialize the model to be
+                trained and used for the tabular task.
+
+                **NOTE**: The model architecture is not finalized until we are able to determine the dimensionality of
+                the input and output space during feature alignment.
+            strategy (BasicFedAvg): The aggregation strategy to be used by the server to handle.
                 client updates and other information potentially sent by the participating clients. If None the
                 strategy is FedAvg as set by the flwr Server.
-            wandb_reporter (ServerWandBReporter | None, optional): To be provided if the server is to log
-                information and results to a Weights and Biases account. If None is provided, no logging occurs.
-                Defaults to None.
-            checkpointer (TorchCheckpointer | None, optional): To be provided if the server should perform
-                server side checkpointing based on some criteria. If none, then no server-side checkpointing is
-                performed. Defaults to None.
-            tab_features_source_of_truth (TabularFeaturesInfoEncoder | None): The information that is required
-                for aligning client features. If it is not specified, then the server will randomly poll a client
-                and gather this information from its data source.
-            reporters (Sequence[BaseReporter] | None, optional): sequence of FL4Health reporters which the server
-                should send data to before and after each round. Defaults to None.
+            tabular_features_source_of_truth (TabularFeaturesInfoEncoder | None, optional): The information that is
+                required for aligning client features. If it is not specified, then the server will randomly poll a
+                client and gather this information from its data source. Defaults to None.
+            reporters (Sequence[BaseReporter] | None, optional): Sequence of FL4Health reporters which the server
+                should send data to before and after each round. Defaults to None
             checkpoint_and_state_module (BaseServerCheckpointAndStateModule | None, optional): This module is used
                 to handle both model checkpointing and state checkpointing. The former is aimed at saving model
                 artifacts to be used or evaluated after training. The latter is used to preserve training state
@@ -68,15 +68,14 @@ class TabularFeatureAlignmentServer(FlServer):
                 module is provided, no checkpointing or state preservation will happen. Defaults to None.
             on_init_parameters_config_fn (Callable[[int], dict[str, Scalar]] | None, optional): Function used to
                 configure how one asks a client to provide parameters from which to initialize all other clients by
-                providing a Config dictionary. If this is none, then a blank config is sent with the parameter request
-                (which is default behavior for flower servers). Defaults to None.
+                providing a ``Config`` dictionary. If this is none, then a blank config is sent with the parameter
+                request (which is default behavior for flower servers). Defaults to None.
             server_name (str | None, optional): An optional string name to uniquely identify server. This name is also
                 used as part of any state checkpointing done by the server. Defaults to None.
             accept_failures (bool, optional): Determines whether the server should accept failures during training or
                 evaluation from clients or not. If set to False, this will cause the server to shutdown all clients
                 and throw an exception. Defaults to True.
         """
-
         if strategy.on_fit_config_fn is not None:
             log(WARNING, "strategy.on_fit_config_fn will be overwritten.")
         if strategy.initial_parameters is not None:
@@ -166,8 +165,7 @@ class TabularFeatureAlignmentServer(FlServer):
 
         assert len(results) == 1
         _, get_properties_res = results[0]
-        feature_info = str(get_properties_res.properties[FEATURE_INFO])
-        return feature_info
+        return str(get_properties_res.properties[FEATURE_INFO])
 
     def poll_clients_for_dimension_info(self, timeout: float | None) -> tuple[int, int]:
         log(INFO, "Waiting for Clients to align features and then polling for dimension information.")

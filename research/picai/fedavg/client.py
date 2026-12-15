@@ -5,20 +5,21 @@ from pathlib import Path
 
 import flwr as fl
 import torch
-import torch.nn as nn
 from flwr.common.logger import log
 from flwr.common.typing import Config
 from monai.data.dataloader import DataLoader
+from torch import nn
 from torch.nn.modules.loss import _Loss
 from torch.optim import Optimizer
 from torchmetrics.classification import MultilabelAveragePrecision
 
-from fl4health.checkpointing.checkpointer import PerRoundStateCheckpointer
 from fl4health.checkpointing.client_module import ClientCheckpointAndStateModule
+from fl4health.checkpointing.state_checkpointer import ClientStateCheckpointer
 from fl4health.clients.basic_client import BasicClient
+from fl4health.metrics import TorchMetric
+from fl4health.metrics.base_metrics import Metric
 from fl4health.reporting.base_reporter import BaseReporter
 from fl4health.utils.losses import LossMeterType
-from fl4health.utils.metrics import Metric, TorchMetric
 from research.picai.data.data_utils import (
     get_dataloader,
     get_img_and_seg_paths,
@@ -28,6 +29,7 @@ from research.picai.data.data_utils import (
 )
 from research.picai.losses import FocalLoss
 from research.picai.model_utils import get_model
+
 
 torch.multiprocessing.set_sharing_strategy("file_system")
 
@@ -165,7 +167,7 @@ if __name__ == "__main__":
     checkpoint_and_state_module: ClientCheckpointAndStateModule | None
     if args.artifact_dir is not None:
         checkpoint_and_state_module = ClientCheckpointAndStateModule(
-            state_checkpointer=PerRoundStateCheckpointer(Path(args.artifact_dir))
+            state_checkpointer=ClientStateCheckpointer(Path(args.artifact_dir))
         )
     else:
         checkpoint_and_state_module = None

@@ -9,10 +9,10 @@ from flwr.common.typing import Config
 from flwr.server.client_manager import SimpleClientManager
 from transformers import BertForSequenceClassification
 
+from fl4health.metrics.metric_aggregation import evaluate_metrics_aggregation_fn, fit_metrics_aggregation_fn
 from fl4health.servers.base_server import FlServer
 from fl4health.strategies.fedavg_dynamic_layer import FedAvgDynamicLayer
 from fl4health.utils.config import load_config
-from fl4health.utils.metric_aggregation import evaluate_metrics_aggregation_fn, fit_metrics_aggregation_fn
 from fl4health.utils.parameter_extraction import get_all_model_parameters
 
 
@@ -28,7 +28,7 @@ def construct_config(
     beta: float,
 ) -> Config:
     assert 0 < sample_percentage <= 1
-    assert 0 < beta
+    assert beta > 0
     return {
         "current_server_round": current_round,
         "local_steps": local_steps,

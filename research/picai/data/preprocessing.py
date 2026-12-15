@@ -72,7 +72,7 @@ class Case(ABC):
 
         Args:
             scan_paths (Sequence[Path]): The set of paths where the scans associated with the Case are located.
-            annotation_write_dir (Path): The path where the annotation associated with the Case is located.
+            annotations_path (Path): The path where the annotation associated with the Case is located.
             settings (PreprocessingSettings): The settings determining how the case is preprocessed.
         """
         self.scan_paths = scan_paths
@@ -96,12 +96,12 @@ class Case(ABC):
     @abstractmethod
     def write(self) -> tuple[Sequence[Path], Path]:
         """
-        Abstract method to be implemented by children that writes the preprocessed scans and annotation
-        to their destination and returns the file paths.
+        Abstract method to be implemented by children that writes the preprocessed scans and annotation to their
+        destination and returns the file paths.
 
         Returns:
-            tuple[Sequence[Path], Path]: A tuple in which the first entry is a sequence of file paths
-                for the scans and the second entry is the file path to the corresponding annotation.
+            (tuple[Sequence[Path], Path]): A tuple in which the first entry is a sequence of file paths for the scans
+                and the second entry is the file path to the corresponding annotation.
 
         Raises:
             NotImplementedError
@@ -120,42 +120,40 @@ class PicaiCase(Case):
         Class representing a case from the PICAI dataset.
 
         scan_paths filenames are assumed to have the following format: <patient_id>_<study_id>_<modality>.mha
-        where modality is a three letter string of ['t2w', 'adc', 'hbv']. NOTE: the ordering self.scan_path
+        where modality is a three letter string of ['t2w', 'adc', 'hbv']. **NOTE**: the ordering self.scan_path
         and self.scans must remain consistent.
 
         annotation_path filename is assumed to have the following format: <patient_id>_<study_id>.nii.gz
 
         Args:
             scan_paths (Sequence[Path]): The set of paths where the scans associated with the Case are located.
-                NOTE: self.scans will inherit the ordering of scan_paths and must remain consistently ordered.
-            annotation_write_dir (Path): The path where the annotation associated with the Case is located.
+                **NOTE**: self.scans will inherit the ordering of scan_paths and must remain consistently ordered.
+            annotations_path (Path): The path where the annotation associated with the Case is located.
             settings (PreprocessingSettings): The settings determining how the case is preprocessed.
         """
         super().__init__(scan_paths, annotations_path, settings)
 
     def read(self) -> None:
-        """
-        Reads in scans and annotation into the corresponding scans and annotation attribute.
-        """
+        """Reads in scans and annotation into the corresponding scans and annotation attribute."""
         assert len(self.scan_paths) != 0
         self.scans = [sitk.ReadImage(path) for path in self.scan_paths]
         self.annotation = sitk.ReadImage(self.annotations_path)
 
     def write(self) -> tuple[Sequence[Path], Path]:
         """
-        Writes preprocessed scans and annotations from PICAI dataset to disk
-        and returns the scan file paths and annotation file path in a tuple.
+        Writes preprocessed scans and annotations from PICAI dataset to disk and returns the scan file paths and
+        annotation file path in a tuple.
 
         Assumes scan_paths and annotation_path filenames follow the format specified in class constructor.
-        NOTE: self.scans will inherit the ordering of scan_paths and must remain consistently ordered.
+        **NOTE**: ``self.scans`` will inherit the ordering of scan_paths and must remain consistently ordered.
 
-        Output scan_paths will be located at: scans_write_dir/<patient_id>_<stud_id>_<modality_id>.nii.gz
-        where <modality_id> is a mapping from modality string to a 4 digit number specified by the mapping
+        Output ``scan_paths`` will be located at: ``scans_write_dir/<patient_id>_<stud_id>_<modality_id>.nii.gz``
+        where ``<modality_id>`` is a mapping from modality string to a 4 digit number specified by the mapping
         below.
 
         Returns:
-            tuple[Sequence[Path], Path]: A tuple in which the first entry is a sequence of file paths
-                for the scans and the second entry is the file path to the corresponding annotation.
+            (tuple[Sequence[Path], Path]): A tuple in which the first entry is a sequence of file paths for the scans
+                and the second entry is the file path to the corresponding annotation.
         """
         modality_suffix_map = {"t2w": "0000", "adc": "0001", "hbv": "0002"}
         preprocessed_scan_paths = []
@@ -175,10 +173,8 @@ class PicaiCase(Case):
         return preprocessed_scan_paths, preprocessed_annotation_path
 
 
-class PreprocessingException(Exception):
-    """
-    Custom exception to be thrown during a failed attempt at processing a Case.
-    """
+class PreprocessingError(Exception):
+    """Custom exception to be thrown during a failed attempt at processing a Case."""
 
     pass
 
@@ -196,7 +192,7 @@ class PreprocessingTransform(ABC):
             case (Case): The case to be processed.
 
         Returns:
-            Case: The Case after the transformation has been applied.
+            (Case): The Case after the transformation has been applied.
         """
         raise NotImplementedError
 
@@ -210,7 +206,7 @@ class ResampleToFirstScan(PreprocessingTransform):
             case (Case): The case to be processed.
 
         Returns:
-            Case: The resampled Case.
+            (Case): The resampled Case.
         """
         # set up resampler to resolution, field of view, etc. of first scan
         resampler = sitk.ResampleImageFilter()  # default linear
@@ -236,7 +232,7 @@ class ResampleSpacing(PreprocessingTransform):
             case (Case): The case to be processed.
 
         Returns:
-            Case: The Case where scans and annotation have specified spacing.
+            (Case): The Case where scans and annotation have specified spacing.
         """
         assert case.settings.spacing is not None
         # resample scans to target resolution
@@ -257,7 +253,7 @@ class CentreCropAndOrPad(PreprocessingTransform):
             case (Case): The case to be processed.
 
         Returns:
-            Case: The Case after centre crop and/or padding.
+            (Case): The Case after centre crop and/or padding.
         """
         assert case.settings.size is not None
         case.annotation = crop_or_pad(case.annotation, case.settings.size, case.settings.physical_size)
@@ -282,7 +278,7 @@ class AlignOriginAndDirection(PreprocessingTransform):
             case (Case): The case to be processed.
 
         Returns:
-            Case: The Case after aligning origin and direction.
+            (Case): The Case after aligning origin and direction.
         """
         case_origin, case_direction, case_spacing = None, None, None
         for scan in case.scans:
@@ -293,6 +289,8 @@ class AlignOriginAndDirection(PreprocessingTransform):
                 case_spacing = scan.GetSpacing()
             else:
                 # check if current scan's metadata is almost equal to the first scan
+                assert case_direction is not None
+                assert case_spacing is not None
                 np.testing.assert_allclose(scan.GetOrigin(), case_origin)
                 np.testing.assert_allclose(scan.GetDirection(), case_direction)
                 np.testing.assert_allclose(scan.GetSpacing(), case_spacing)
@@ -321,7 +319,7 @@ class BinarizeAnnotation(PreprocessingTransform):
             case (Case): The case to be processed.
 
         Returns:
-            Case: The Case after binarizing the annotation.
+            (Case): The Case after binarizing the annotation.
         """
         annotation_array = sitk.GetArrayFromImage(case.annotation)
 
@@ -345,7 +343,7 @@ def apply_transform(case: Case, transforms: Sequence[PreprocessingTransform]) ->
         transforms (Sequence[PreprocessingTransform]): The sequence of transformation to be applied.
 
     Returns:
-        tuple[Sequence[Path], Path]: A tuple in which the first entry is a sequence of file paths
+        (tuple[Sequence[Path], Path]): A tuple in which the first entry is a sequence of file paths
             for the scans and the second entry is the file path to the corresponding annotation.
 
     Raises:
@@ -357,7 +355,7 @@ def apply_transform(case: Case, transforms: Sequence[PreprocessingTransform]) ->
         return processed_case.write()
     except Exception as e:
         error_path_string = ", ".join([str(path) for path in case.scan_paths] + [str(case.annotations_path)])
-        raise PreprocessingException(f"Error preprocessing case with following paths: {error_path_string}") from e
+        raise PreprocessingError(f"Error preprocessing case with following paths: {error_path_string}") from e
 
 
 def preprocess(
@@ -369,11 +367,11 @@ def preprocess(
     Args:
         cases (list[Case]): A list of cases to be preprocessed.
         transforms (Sequence[PreprocessingTransform]): The sequence of transformation to be applied.
-        nums_threads (int): The number of threads to use for preprocessing.
+        num_threads (int): The number of threads to use for preprocessing.
 
     Returns:
-        Sequence[tuple[Sequence[Path], Path]]: A sequence of tuples in which the first entry is a sequence of
-        file paths for the scans and the second entry is the file path to the corresponding annotation.
+        (Sequence[tuple[Sequence[Path], Path]]): A sequence of tuples in which the first entry is a sequence of
+            file paths for the scans and the second entry is the file path to the corresponding annotation.
 
     Raises:
         PreprocessingException if an error occurs during preprocessing of any of the cases.

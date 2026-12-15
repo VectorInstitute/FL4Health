@@ -9,7 +9,7 @@ from flwr.common.typing import Metrics
 from sklearn.metrics import confusion_matrix
 
 from examples.fedopt_example.client_data import LabelEncoder
-from fl4health.utils.metrics import Metric
+from fl4health.metrics.base_metrics import Metric
 
 
 class Outcome:
@@ -112,9 +112,7 @@ class CompoundMetric(Metric):
         return {topic: Outcome(topic) for topic in classes}
 
     def update(self, input: torch.Tensor, target: torch.Tensor) -> None:
-        """
-        Evaluate metrics and store results.
-        """
+        """Evaluate metrics and store results."""
         predictions = torch.argmax(input.detach().clone(), dim=1)
         confusion = confusion_matrix(target.detach().clone(), predictions, labels=range(self.n_classes))
         for i in range(self.n_classes):
@@ -131,7 +129,7 @@ class CompoundMetric(Metric):
                     self.outcome_dict[true_class].false_negative += count
                     self.outcome_dict[pred_class].false_positive += count
 
-    def compute(self, name: str | None) -> Metrics:
+    def compute(self, name: str | None = None) -> Metrics:
         sum_f1 = 0.0
         results: Metrics = {"total_preds": self.total_preds, "true_preds": self.true_preds}
         log_string = ""
@@ -146,8 +144,8 @@ class CompoundMetric(Metric):
             for metric_name, metric_value in summary_dict.items():
                 log_string = f"{log_string}\n{metric_name}:{str(metric_value)}"
 
-        log_string = f"{log_string}\ntotal_accuracy:{str(self.true_preds/self.total_preds)}"
-        log_string = f"{log_string}\naverage_f1:{str(sum_f1/self.n_classes)}"
+        log_string = f"{log_string}\ntotal_accuracy:{str(self.true_preds / self.total_preds)}"
+        log_string = f"{log_string}\naverage_f1:{str(sum_f1 / self.n_classes)}"
         log(INFO, log_string)
 
         return results

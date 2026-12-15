@@ -9,9 +9,9 @@ from flwr.common.typing import Config
 from flwr.server.client_manager import ClientManager, SimpleClientManager
 from flwr.server.strategy import Strategy
 
+from fl4health.metrics.metric_aggregation import evaluate_metrics_aggregation_fn, fit_metrics_aggregation_fn
 from fl4health.strategies.fedavg_with_adaptive_constraint import FedAvgWithAdaptiveConstraint
 from fl4health.utils.config import load_config
-from fl4health.utils.metric_aggregation import evaluate_metrics_aggregation_fn, fit_metrics_aggregation_fn
 from fl4health.utils.parameter_extraction import get_all_model_parameters
 from fl4health.utils.random import set_all_random_seeds
 from research.cifar10.model import ConvNet
@@ -34,9 +34,9 @@ class PersonalMrMtlServer(PersonalServer):
         fl_config: Config,
         strategy: Strategy | None = None,
     ) -> None:
-        assert isinstance(
-            strategy, FedAvgWithAdaptiveConstraint
-        ), "Strategy must be of base type FedAvgWithAdaptiveConstraint"
+        assert isinstance(strategy, FedAvgWithAdaptiveConstraint), (
+            "Strategy must be of base type FedAvgWithAdaptiveConstraint"
+        )
         # Personal approaches don't train a "server" model. Rather, each client trains a client specific model with
         # some globally shared weights. So we don't checkpoint a global model
         super().__init__(client_manager=client_manager, fl_config=fl_config, strategy=strategy)

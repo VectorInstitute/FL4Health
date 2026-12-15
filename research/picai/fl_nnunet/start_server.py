@@ -5,8 +5,9 @@ import warnings
 from functools import partial
 from pathlib import Path
 
-from fl4health.checkpointing.checkpointer import PerRoundStateCheckpointer
 from fl4health.checkpointing.server_module import NnUnetServerCheckpointAndStateModule
+from fl4health.checkpointing.state_checkpointer import NnUnetServerStateCheckpointer
+
 
 with warnings.catch_warnings():
     # Silence deprecation warnings from sentry sdk due to flwr and wandb
@@ -22,10 +23,10 @@ from flwr.common.typing import Config
 from flwr.server.client_manager import SimpleClientManager
 from flwr.server.strategy import FedAvg
 
-from examples.utils.functions import make_dict_with_epochs_or_steps
+from fl4health.metrics.metric_aggregation import evaluate_metrics_aggregation_fn, fit_metrics_aggregation_fn
 from fl4health.parameter_exchange.full_exchanger import FullParameterExchanger
 from fl4health.servers.nnunet_server import NnunetServer
-from fl4health.utils.metric_aggregation import evaluate_metrics_aggregation_fn, fit_metrics_aggregation_fn
+from fl4health.utils.config import make_dict_with_epochs_or_steps
 
 
 def get_config(
@@ -50,7 +51,8 @@ def get_config(
 
     # Check if plans were provided
     if nnunet_plans is not None:
-        plans_bytes = pickle.dumps(json.load(open(nnunet_plans, "r")))
+        with open(nnunet_plans, "r") as f:
+            plans_bytes = pickle.dumps(json.load(f))
         config["nnunet_plans"] = plans_bytes
 
     return config
@@ -75,7 +77,7 @@ def main(
     )
 
     if config.get("starting_checkpoint"):
-        model = torch.load(config["starting_checkpoint"])
+        model = torch.load(config["starting_checkpoint"], weights_only=False)
         # Of course nnunet stores their pytorch models differently.
         params = ndarrays_to_parameters([val.cpu().numpy() for _, val in model["network_weights"].items()])
     else:
@@ -101,7 +103,7 @@ def main(
         checkpoint_and_state_model = NnUnetServerCheckpointAndStateModule(
             model=None,
             parameter_exchanger=FullParameterExchanger(),
-            state_checkpointer=PerRoundStateCheckpointer(Path(intermediate_server_state_dir)),
+            state_checkpointer=NnUnetServerStateCheckpointer(Path(intermediate_server_state_dir)),
         )
 
     server = NnunetServer(
